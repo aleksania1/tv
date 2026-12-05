@@ -34,7 +34,44 @@ OFFICIAL_HOSTS = re.compile(r'pluto\.tv|samsung|plex\.tv|rakuten|roku|amagi|wurl
 FREE_CHANNEL_IDS = {'Match.ru'}  # федэральны «Матч ТВ» бясплатны, яго пакідаем
 FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8'
 MAX_FAILS = 3               # колькі дзён запар паток можа не адказваць
+# Парадак каналаў унутры груп: спачатку гэтыя (у такім парадку), потым астатнія па алфавіце.
+PRIORITY = {
+    'Российские': ['ТНТ', 'Первый канал', 'Россия 1', 'НТВ', 'Пятый канал', 'Россия К', 'Культура',
+                   'Россия 24', 'Общественное Телевидение России', 'ТВ Центр', 'РЕН ТВ', 'СТС', 'Домашний',
+                   'ТВ-3', 'Пятница!', 'Звезда', 'Мир', 'Спас', 'Карусель', 'Муз-ТВ', 'Че!', 'Суббота!',
+                   'Ю', 'ТНТ4', 'Мир 24', 'Известия', 'Москва 24'],
+    'Белорусские': ['Беларусь 1', 'Беларусь 2', 'Беларусь 3', 'ОНТ', 'СТВ', 'Беларусь 24', 'Беларусь 4',
+                    'Беларусь 5 Интернет', 'РТР-Беларусь', 'НТВ-Беларусь', 'Первый информационный'],
+    'Украинские': ['Перший', '1+1 Україна', 'Інтер', 'ICTV', 'СТБ', 'Новий канал', 'ТЕТ', 'два плюс два',
+                   'НТН', 'К1', 'Мега', 'Еспресо TV', '5 канал', '24 канал'],
+    'Польские': ['TVP1', 'TVP2', 'Polsat', 'TVN', 'TV4', 'TV Puls', 'TVP Info', 'TVN24', 'Polsat News',
+                 'TVP Kultura', 'TVP Historia', 'TVP Polonia', 'TVP World', 'TV6', 'TVN 7', 'Puls 2',
+                 'Super Polsat', 'Stopklatka TV', 'Fokus TV', 'WP TV', 'Nowa TV', 'TV Republika', 'TV Trwam'],
+    'Немецкие': ['Das Erste', 'ZDF', 'RTL', 'SAT.1', 'ProSieben', 'VOX', 'kabel eins', 'RTL Zwei', '3sat', 'arte',
+                 'ZDFneo', 'ZDFinfo', 'phoenix', 'tagesschau24', 'One', 'KiKA', 'BR Fernsehen', 'WDR Fernsehen',
+                 'WDR', 'NDR Fernsehen', 'MDR Fernsehen', 'SWR Fernsehen', 'hr-fernsehen', 'rbb Fernsehen',
+                 'n-tv', 'WELT', 'sixx', 'SAT.1 Gold', 'ProSieben Maxx', 'TELE 5', 'DMAX', 'RTL Super', 'RTLup', 'Voxup'],
+    'Итальянские': ['Rai 1', 'Rai 2', 'Rai 3', 'Rete 4', 'Canale 5', 'Italia 1', 'La7', 'TV8', 'Nove', '20',
+                    'Rai 4', 'Iris', 'Rai 5', 'Rai Movie', 'Rai Premium', 'Cielo', '27 Twentyseven', 'TV2000',
+                    'La7 Cinema', 'Mediaset Extra', 'Rai News 24', 'Rai Storia', 'Rai Yoyo', 'Rai Gulp',
+                    'Real Time', 'DMAX', 'Focus', 'Giallo', 'Top Crime', 'Boing', 'Cartoonito'],
+    'Спорт': ['Матч!', 'Беларусь 5', 'Rai Sport', 'TVP Sport', 'Sportitalia', 'KHL'],
+}
 # ----------------------------------------------------------------------
+
+TRANSLIT = dict(zip('абвгдезийклмнопрстуфыэіўґ', 'abvgdeziyklmnoprstufyeiug'))
+TRANSLIT.update({'ж': 'zh', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch', 'ъ': '', 'ь': '',
+                 'ю': 'yu', 'я': 'ya', 'ї': 'yi', 'є': 'ye', 'ё': 'e'})
+
+def canon(s):
+    """Адзіная форма назвы для параўнання: «Первый канал» = «Pervyy kanal» = «Perviy Kanal HD»."""
+    s = (s or '').lower()
+    s = ''.join(TRANSLIT.get(ch, ch) for ch in s).replace('+', ' plus ')
+    s = re.sub(r'\b(hd|fhd|uhd|sd|4k|hevc|orig|tv|channel|kanal|telekanal)\b', ' ', s)
+    s = re.sub(r'iy\b|yy\b|yj\b|ij\b', 'y', s).replace('kh', 'h').replace('j', 'y').replace('x', 'ks')
+    return re.sub(r'[\W_]+', '', s)
+
+PRIORITY_IDX = {g: {canon(n): i for i, n in reversed(list(enumerate(lst)))} for g, lst in PRIORITY.items()}
 
 def parse_m3u(text):
     out, lines, i = [], text.splitlines(), 0
@@ -119,7 +156,19 @@ def collect(iptv_dir, free_tv_text, db):
             if url not in {s['url'] for s in c['streams']}:
                 c['streams'].append({'url': url, 'opts': e['opts'], 'q': quality(e['name']),
                                      'not247': 'Not 24/7' in e['name']})
-    return list(cands.values())
+    # аднолькавыя каналы з рознымі id (напрыклад, два «Canale 5») зліваем у адзін
+    merged = {}
+    for c in cands.values():
+        k = (c['group'], canon(c['name']))
+        if k in merged:
+            m = merged[k]
+            m['streams'] += [x for x in c['streams'] if x['url'] not in {y['url'] for y in m['streams']}]
+            m['alt'] = list(dict.fromkeys(m['alt'] + c['alt'] + [c['name']]))
+            if not m['logo']: m['logo'] = c['logo']
+            m['ids'] = m.get('ids', [m['id']]) + [c['id']]
+        else:
+            merged[k] = c
+    return list(merged.values())
 
 # ------------------------------------------------------- праверка патокаў
 async def check_one(sess, s, sem):
@@ -198,7 +247,8 @@ def main():
             alive.sort(key=lambda t: t[:3], reverse=True)
             c['best'] = alive[0][3]
             final.append(c)
-    final.sort(key=lambda c: (GROUP_ORDER.index(c['group']), c['name'].lower()))
+    final.sort(key=lambda c: (GROUP_ORDER.index(c['group']),
+                              PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), c['name'].lower()))
     epg_url = f'{a.base_url.rstrip("/")}/epg.xml.gz' if a.base_url else 'epg.xml.gz'
     with open(os.path.join(a.out, 'playlist.m3u'), 'w', encoding='utf-8') as f:
         f.write(f'#EXTM3U url-tvg="{epg_url}" x-tvg-url="{epg_url}"\n')
@@ -208,7 +258,7 @@ def main():
             for o in c['best']['opts']: f.write(o + '\n')
             f.write(c['best']['url'] + '\n')
     json.dump(new_state, open(os.path.join(a.out, 'state.json'), 'w'))
-    json.dump([{k: c[k] for k in ('id', 'name', 'alt', 'country', 'group')} for c in final],
+    json.dump([dict({k: c[k] for k in ('id', 'name', 'alt', 'country', 'group')}, ids=c.get('ids', [c['id']])) for c in final],
               open(os.path.join(a.work, 'channels.json'), 'w'), ensure_ascii=False)
     matched = 0   # epg.py дапіша колькасць каналаў з праграмай
     from collections import Counter
