@@ -42,6 +42,7 @@ OFFICIAL_STREAMS = re.compile(
     r'tvr\.by|ont\.by|belarus|suspilne|tvp\.pl|polsat|tvn\.pl|rai\.it|mediaset|la7\.it|'
     r'zdf|daserste|ard-?live|wdr\.de|ndr\.de|br\.de|swr\.de|mdr\.de|hr-|rbb|dw\.com|dwamdstream', re.I)
 PLACEHOLDER_MIN_CHANNELS = 3   # аднолькавы змест у столькіх розных каналаў = застаўка
+HD_MIN_HEIGHT = 720            # для playlist_hd.m3u: толькі HD (720p, 1080p) і 4K
 # Парадак каналаў унутры груп: спачатку гэтыя (у такім парадку), потым астатнія па алфавіце.
 PRIORITY = {
     'Российские': ['ТНТ', 'Первый канал', 'Россия 1', 'НТВ', 'Пятый канал', 'Россия К', 'Культура',
@@ -193,23 +194,26 @@ async def check_one(sess, s, sem):
         try:
             async with sess.get(s['url'], headers=hdr, allow_redirects=True) as r:
                 if r.status in (401, 403, 451):
-                    return 'geo', None
+                    return 'geo', None, None
                 if r.status != 200:
-                    return 'dead', None
+                    return 'dead', None, None
                 body = (await r.content.read(65536)).decode('utf-8', 'ignore')
                 if '.m3u8' in s['url'] or '#EXTM3U' in body:
                     if '#EXTM3U' not in body:
-                        return 'dead', None
+                        return 'dead', None, None
                     sub = [l for l in body.splitlines() if l and not l.startswith('#')]
+                    # сапраўднае разрозненне: найбольшая вышыня з RESOLUTION=ШxВ у майстар-плэйлісце
+                    heights = [int(h) for h in re.findall(r'RESOLUTION=\d+x(\d+)', body)]
+                    height = max(heights) if heights else None
                     if sub and '#EXT-X-STREAM-INF' in body:
                         async with sess.get(urljoin(str(r.url), sub[0]), headers=hdr) as r2:
                             if r2.status != 200:
-                                return ('geo' if r2.status in (401, 403, 451) else 'dead'), None
+                                return ('geo' if r2.status in (401, 403, 451) else 'dead'), None, height
                             body = (await r2.content.read(65536)).decode('utf-8', 'ignore')
-                    return 'ok', fingerprint(body)
-                return 'ok', None
+                    return 'ok', fingerprint(body), height
+                return 'ok', None, None
         except Exception:
-            return 'dead', None
+            return 'dead', None, None
 
 def fingerprint(media_playlist):
     """Адбітак плэйліста сегментаў: калі ён аднолькавы ў розных каналаў, гэта адна і тая ж застаўка."""
@@ -252,7 +256,7 @@ def main():
     fp_chans = {}
     for c in chans:
         for s in c['streams']:
-            fp = (res.get(s['url']) or (None, None))[1]
+            fp = (res.get(s['url']) or (None, None, None))[1]
             if fp: fp_chans.setdefault(fp, set()).add(c['id'])
     bad_fp = {fp for fp, ids in fp_chans.items() if len(ids) >= PLACEHOLDER_MIN_CHANNELS}
     if bad_fp:
@@ -262,7 +266,8 @@ def main():
         alive = []
         for s in c['streams']:
             st = dict(state.get(s['url'], {'fails': 0, 'ever_ok': False}))
-            r, fp = res.get(s['url'], ('ok', None))
+            r, fp, height = res.get(s['url'], ('ok', None, None))
+            s['h'] = height or s['q']   # вышыня кадра: з патоку, а калі невядома, з подпісу (1080p)
             if fp in bad_fp:
                 new_state[s['url']] = {'fails': MAX_FAILS, 'ever_ok': False, 'placeholder': True}
                 continue
@@ -278,29 +283,43 @@ def main():
                      (r == 'geo' and c['country'] in COUNTRY_GROUPS)
             if usable:
                 shifted = bool(re.search(r'plus\d|_\+\d|orbita|_moscow\+', s['url'], re.I))  # версіі са зрухам часу (+1, +2...)
-                alive.append((r == 'ok', not shifted, bool(OFFICIAL_STREAMS.search(s['url'])), not s['not247'], s['q'], s))
+                alive.append((r == 'ok', not shifted, bool(OFFICIAL_STREAMS.search(s['url'])), not s['not247'], s['h'], s))
         if alive:
             alive.sort(key=lambda t: t[:5], reverse=True)
             c['best'] = alive[0][5]
+            hd = [t[5] for t in alive if t[5]['h'] >= HD_MIN_HEIGHT]
+            c['best_hd'] = hd[0] if hd else None
             final.append(c)
     final.sort(key=lambda c: (GROUP_ORDER.index(c['group']),
                               PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), c['name'].lower()))
     epg_url = f'{a.base_url.rstrip("/")}/epg.xml.gz' if a.base_url else 'epg.xml.gz'
-    with open(os.path.join(a.out, 'playlist.m3u'), 'w', encoding='utf-8') as f:
-        f.write(f'#EXTM3U url-tvg="{epg_url}" x-tvg-url="{epg_url}"\n')
-        for c in final:
-            f.write(f'#EXTINF:-1 tvg-id="{c["id"]}" tvg-name="{esc(c["name"])}" tvg-logo="{c["logo"]}" '
-                    f'group-title="{c["group"]}",{c["name"]}\n')
-            for o in c['best']['opts']: f.write(o + '\n')
-            f.write(c['best']['url'] + '\n')
+    def write_playlist(fname, key):
+        n = 0
+        with open(os.path.join(a.out, fname), 'w', encoding='utf-8') as f:
+            f.write(f'#EXTM3U url-tvg="{epg_url}" x-tvg-url="{epg_url}"\n')
+            for c in final:
+                st = c.get(key)
+                if not st:
+                    continue
+                name = c['name'] + (' 4K' if key == 'best_hd' and st['h'] >= 2160 and '4k' not in c['name'].lower() else '')
+                f.write(f'#EXTINF:-1 tvg-id="{c["id"]}" tvg-name="{esc(c["name"])}" tvg-logo="{c["logo"]}" '
+                        f'group-title="{c["group"]}",{name}\n')
+                for o in st['opts']: f.write(o + '\n')
+                f.write(st['url'] + '\n')
+                n += 1
+        return n
+    write_playlist('playlist.m3u', 'best')
+    hd_count = write_playlist('playlist_hd.m3u', 'best_hd')
     json.dump(new_state, open(os.path.join(a.out, 'state.json'), 'w'))
     json.dump([dict({k: c[k] for k in ('id', 'name', 'alt', 'country', 'group')}, ids=c.get('ids', [c['id']])) for c in final],
               open(os.path.join(a.work, 'channels.json'), 'w'), ensure_ascii=False)
     matched = 0   # epg.py дапіша колькасць каналаў з праграмай
     from collections import Counter
     stats = Counter(c['group'] for c in final)
+    hd_stats = Counter(c['group'] for c in final if c.get('best_hd'))
     report = {'updated': datetime.now(timezone.utc).isoformat(timespec='minutes'), 'channels': len(final),
-              'with_epg': matched, 'groups': {g: stats.get(g, 0) for g in GROUP_ORDER}}
+              'channels_hd': hd_count, 'with_epg': matched, 'groups': {g: stats.get(g, 0) for g in GROUP_ORDER},
+              'groups_hd': {g: hd_stats.get(g, 0) for g in GROUP_ORDER}}
     json.dump(report, open(os.path.join(a.out, 'stats.json'), 'w'), ensure_ascii=False, indent=1)
     print(json.dumps(report, ensure_ascii=False, indent=1))
 
