@@ -10,17 +10,29 @@ COUNTRY_GROUPS = {          # краіна -> група
     'PL': 'Польские', 'DE': 'Немецкие', 'AT': 'Немецкие',
     'IT': 'Итальянские', 'VA': 'Итальянские', 'SM': 'Итальянские',
 }
-SPORT_EXTRA_COUNTRIES = {'US', 'UK', 'GB', 'INT'}   # спорт бярэм і адсюль
-THEMES = [                  # (група, катэгорыі iptv-org), парадак = прыярытэт
-    ('Эротика 18+', {'xxx'}),
-    ('Спорт', {'sports'}),
-    ('Кино', {'movies'}),
-    ('Сериалы', {'series'}),
+SPORT_EXTRA_COUNTRIES = {'US', 'UK', 'GB', 'INT'}   # міжнародны спорт бярэм і адсюль
+# Групы: шэсць моўных + «Спорт». У «Спорт» ідуць УСЕ спартыўныя каналы (з любой мовы),
+# астатнія каналы (кіно, серыялы, навіны...) — толькі ў сваёй моўнай групе.
+GROUP_ORDER = ['Российские', 'Спорт', 'Белорусские', 'Украинские', 'Польские', 'Немецкие', 'Итальянские']
+# Парадак раздзелаў унутры моўнай групы: (раздзел, катэгорыі iptv-org).
+# Канал трапляе ў першы раздзел, катэгорыі якога ў яго ёсць (спіс правяраецца ў парадку SUBCAT_MATCH).
+SUBCATS = ['Эфирные', 'Новости', 'Познавательные', 'Кино', 'Сериалы', 'Развлекательные',
+           'Музыка', 'Детские', 'Религиозные', 'Региональные', 'Прочие']
+SUBCAT_MATCH = [
+    ('Детские', {'kids', 'animation'}),
+    ('Религиозные', {'religious'}),
     ('Музыка', {'music'}),
+    ('Кино', {'movies', 'classic'}),
+    ('Сериалы', {'series'}),
     ('Познавательные', {'documentary', 'education', 'science', 'travel', 'outdoor', 'culture'}),
+    ('Новости', {'news', 'business', 'weather', 'legislative'}),
+    ('Развлекательные', {'entertainment', 'comedy', 'lifestyle', 'cooking', 'family', 'auto', 'relax', 'shop', 'interactive'}),
+    ('Эфирные', {'general', 'public'}),
 ]
-GROUP_ORDER = ['Российские', 'Спорт', 'Познавательные', 'Кино', 'Сериалы', 'Музыка',
-               'Белорусские', 'Украинские', 'Польские', 'Немецкие', 'Итальянские', 'Эротика 18+']
+# Парадак у групе «Спорт»: спачатку вядомыя сусветныя (у такім парадку), потым па мовах, усюды HD/4K першымі.
+WORLD_SPORT = ['Red Bull TV', 'FIFA+', 'Olympic Channel', 'beIN SPORTS XTRA', 'ESPN8 The Ocho', 'NFL Channel',
+               'MLB', 'NBA', 'NHL', 'Tennis Channel', 'PGA TOUR', 'Stadium', 'World Poker Tour']
+SPORT_LANG_ORDER = ['RU', 'BY', 'UA', 'PL', 'DE', 'AT', 'IT', 'VA', 'SM']
 # Платныя каналы: у адкрытых зборках яны трапляюцца толькі як чужыя
 # ретрансляцыі, таму іх не бярэм (акрамя афіцыйных FAST-платформаў).
 PAID_BRANDS = re.compile(
@@ -36,7 +48,9 @@ FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3
 MAX_FAILS = 1               # паток, які сёння не прайшоў праверку, у плэйліст не трапляе
 GEO_OK_COUNTRIES = {'IT', 'VA', 'SM'}   # глядач у Італіі: гео-абмежаваныя каналы гэтых краін пакідаем
 # Серверы, якія замест эфіру паказваюць рэкламу або застаўку, не бярэм зусім.
-BAD_HOSTS = re.compile(r'cinerama\.uz', re.I)
+BAD_HOSTS = re.compile(r'cinerama\.uz|televizor-24-tochka|zabava-htlive|workers\.dev|'
+                       r'^https?://\d+\.\d+\.\d+\.\d+', re.I)
+# ^ таксама чужыя ретрансляцыі з голым IP-адрасам: з Італіі яны звычайна не адкрываюцца
 # Афіцыйныя серверы тэлеканалаў: з некалькіх рабочых патокаў бярэцца спачатку такі.
 OFFICIAL_STREAMS = re.compile(
     r'smotrim\.ru|vgtrk|\.ntv\.ru|mirtv\.|tvc-hls|tvzvezda|1tv\.ru|matchtv|ctc\.ru|rutube\.ru|'
@@ -65,7 +79,6 @@ PRIORITY = {
                     'Rai 4', 'Iris', 'Rai 5', 'Rai Movie', 'Rai Premium', 'Cielo', '27 Twentyseven', 'TV2000',
                     'La7 Cinema', 'Mediaset Extra', 'Rai News 24', 'Rai Storia', 'Rai Yoyo', 'Rai Gulp',
                     'Real Time', 'DMAX', 'Focus', 'Giallo', 'Top Crime', 'Boing', 'Cartoonito'],
-    'Спорт': ['Матч!', 'Беларусь 5', 'Rai Sport', 'TVP Sport', 'Sportitalia', 'KHL'],
 }
 # ----------------------------------------------------------------------
 
@@ -121,20 +134,33 @@ def load_db(db):
     for r in csv.DictReader(open(f'{db}/logos.csv', encoding='utf-8')):
         if r['channel'] not in logos or not r['feed']:
             logos[r['channel']] = r['url']
-    return ch, logos
+    regional = set()   # каналы, асноўная трансляцыя якіх — рэгіён або горад, а не ўся краіна
+    for r in csv.DictReader(open(f'{db}/feeds.csv', encoding='utf-8')):
+        if r['is_main'] == 'TRUE' and r['broadcast_area'].split(';')[0][:2] in ('s/', 'ct', 'r/'):
+            regional.add(r['channel'])
+    return ch, logos, regional
 
 def classify(country, cats, nsfw):
-    cats = set(filter(None, cats.split(';'))) | ({'xxx'} if nsfw else set())
-    for grp, need in THEMES:
-        if cats & need:
-            if grp == 'Спорт' and (country in COUNTRY_GROUPS or country in SPORT_EXTRA_COUNTRIES):
-                return grp
-            if grp != 'Спорт' and country in COUNTRY_GROUPS:
-                return grp
+    """Група канала: «Спорт» для ўсіх спартыўных, інакш моўная група краіны."""
+    cats = set(filter(None, cats.split(';')))
+    if nsfw or 'xxx' in cats:
+        return None
+    if 'sports' in cats and (country in COUNTRY_GROUPS or country in SPORT_EXTRA_COUNTRIES):
+        return 'Спорт'
     return COUNTRY_GROUPS.get(country)
 
+def subcat(cats, name, group, is_regional):
+    """Раздзел унутры моўнай групы."""
+    cats = set(filter(None, cats.split(';')))
+    sub = next((sc for sc, need in SUBCAT_MATCH if cats & need), 'Прочие')
+    if canon(name) in PRIORITY_IDX.get(group, {}) and sub in ('Развлекательные', 'Прочие'):
+        sub = 'Эфирные'            # асноўныя каналы краіны (ТНТ, СТС...) — у эфірных
+    if is_regional and sub in ('Эфирные', 'Новости', 'Прочие'):
+        sub = 'Региональные'
+    return sub
+
 def collect(iptv_dir, free_tv_text, db):
-    ch, logos = load_db(db)
+    ch, logos, regional = load_db(db)
     cands = {}
     sources = [(f, open(f, encoding='utf-8', errors='ignore').read()) for f in sorted(glob.glob(f'{iptv_dir}/*.m3u'))]
     sources.append(('free-tv', free_tv_text))
@@ -158,12 +184,9 @@ def collect(iptv_dir, free_tv_text, db):
             grp = classify(country, rec['categories'] if rec else '', rec and rec['is_nsfw'] == 'TRUE')
             if not grp:
                 continue
-            # асноўныя каналы краіны (спіс PRIORITY) застаюцца ў сваёй краіне, нават калі яны «тэматычныя»
-            cg = COUNTRY_GROUPS.get(country)
-            if cg and grp != cg and grp != 'Спорт' and canon(name) in PRIORITY_IDX.get(cg, {}):
-                grp = cg
+            sub = subcat(rec['categories'] if rec else '', name, grp, bool(rec) and tid in regional)
             key = tid or norm(name) + '.' + country.lower()
-            c = cands.setdefault(key, {'id': key, 'name': name, 'country': country, 'group': grp,
+            c = cands.setdefault(key, {'id': key, 'name': name, 'country': country, 'group': grp, 'sub': sub,
                                        'logo': logos.get(tid) or e['attrs'].get('tvg-logo', ''),
                                        'alt': (rec['alt_names'].split(';') if rec and rec['alt_names'] else []),
                                        'streams': []})
@@ -262,6 +285,20 @@ async def check_all(streams):
         res = await asyncio.gather(*(check_one(sess, s, sem) for s in streams))
     return dict(zip((s['url'] for s in streams), res))
 
+WORLD_SPORT_C = [canon(n) for n in WORLD_SPORT]
+
+def sort_key(c):
+    g = GROUP_ORDER.index(c['group'])
+    h = -(c['best'].get('h') or 0)
+    if c['group'] == 'Спорт':
+        cn = canon(c['name'])
+        world = next((i for i, w in enumerate(WORLD_SPORT_C) if cn.startswith(w)), None)
+        if world is not None:
+            return (g, 0, world, h, c['name'].lower())
+        lang = SPORT_LANG_ORDER.index(c['country']) if c['country'] in SPORT_LANG_ORDER else len(SPORT_LANG_ORDER)
+        return (g, 1, lang, h, c['name'].lower())
+    return (g, SUBCATS.index(c['sub']), PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), 0, c['name'].lower())
+
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
@@ -324,8 +361,7 @@ def main():
             hd = [t[6] for t in alive if t[6]['h'] >= HD_MIN_HEIGHT]
             c['best_hd'] = hd[0] if hd else None
             final.append(c)
-    final.sort(key=lambda c: (GROUP_ORDER.index(c['group']),
-                              PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), c['name'].lower()))
+    final.sort(key=sort_key)
     epg_url = f'{a.base_url.rstrip("/")}/epg.xml.gz' if a.base_url else 'epg.xml.gz'
     def write_playlist(fname, key):
         n = 0
