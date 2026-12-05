@@ -22,9 +22,6 @@ XMLTV_SOURCES = [           # (URL, краіны, якім аддаецца пе
     ('https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz', {'UK', 'GB'}),
     ('https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz', {'US'}),
     ('https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz', {'US'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_RAKUTEN_IT1.xml.gz', {'IT'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_RAKUTEN_DE1.xml.gz', {'DE', 'AT'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_RAKUTEN_PL1.xml.gz', {'PL'}),
     ('https://epgshare01.online/epgshare01/epg_ripper_PLEX1.xml.gz', set()),
     ('https://epgshare01.online/epgshare01/epg_ripper_DISTROTV1.xml.gz', set()),
 ]
@@ -39,10 +36,8 @@ TLD = {'RU': ('.ru',), 'BY': ('.by',), 'UA': ('.ua',), 'PL': ('.pl',), 'DE': ('.
        'US': ('.com',), 'UK': ('.uk', '.co.uk'), 'GB': ('.uk',)}
 # ----------------------------------------------------------------------
 
-def norm(s):
-    s = (s or '').lower().replace('ё', 'е')
-    s = re.sub(r'\b(hd|fhd|uhd|sd|4k|hevc|orig|tv|тв|channel|канал|\+\d)\b', ' ', s)
-    return re.sub(r'[\W_]+', '', s)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from build import canon as norm   # адзіная форма назвы з транслітарацыяй
 
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
@@ -58,7 +53,7 @@ def working_sites(epg_repo):
 # ---------------------------------------------------------------- prepare
 def prepare(a):
     chans = json.load(open(a.channels, encoding='utf-8'))
-    want = {c['id']: c for c in chans}
+    want = {i: c for c in chans for i in c.get('ids', [c['id']])}
     ok = working_sites(a.epg_repo)
     found = defaultdict(list)       # наш id -> [(rank, site, радок <channel>)]
     for f in glob.glob(os.path.join(a.epg_repo, 'sites', '*', '*.channels.xml')):
@@ -73,7 +68,7 @@ def prepare(a):
             if base in want:
                 c = want[base]
                 rank = 0 if site.endswith(TLD.get(c['country'], ('#',))) else 1
-                found[base].append((rank, site, m.group(0)))
+                found[c['id']].append((rank, site, m.group(0)))
     out = ['<?xml version="1.0" encoding="UTF-8"?>', '<channels>']
     n = 0
     for cid, lst in found.items():
@@ -111,6 +106,7 @@ def download(url, fn):
 def merge(a):
     chans = json.load(open(a.channels, encoding='utf-8'))
     by_id = {c['id']: c for c in chans}
+    alias = {i: c['id'] for c in chans for i in c.get('ids', [c['id']])}
     now = datetime.now(timezone.utc)
     lo = (now - timedelta(hours=DAYS_BACK_HOURS)).strftime('%Y%m%d%H%M%S')
     hi = (now + timedelta(days=DAYS_AHEAD)).strftime('%Y%m%d%H%M%S')
@@ -127,8 +123,8 @@ def merge(a):
         try:
             for el in iter_xml(g):
                 if el.tag == 'programme':
-                    base = (el.get('channel') or '').split('@')[0]
-                    if base in by_id:
+                    base = alias.get((el.get('channel') or '').split('@')[0])
+                    if base:
                         take(el, base, 'grab:' + (el.get('site') or g))
         except ET.ParseError as ex:
             print('файл граббера сапсаваны:', g, ex, file=sys.stderr)
