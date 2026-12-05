@@ -11,28 +11,35 @@ COUNTRY_GROUPS = {          # краіна -> група
     'IT': 'Итальянские', 'VA': 'Итальянские', 'SM': 'Итальянские',
 }
 SPORT_EXTRA_COUNTRIES = {'US', 'UK', 'GB', 'INT'}   # міжнародны спорт бярэм і адсюль
-# Групы: шэсць моўных + «Спорт». У «Спорт» ідуць УСЕ спартыўныя каналы (з любой мовы),
-# астатнія каналы (кіно, серыялы, навіны...) — толькі ў сваёй моўнай групе.
-GROUP_ORDER = ['Российские', 'Спорт', 'Белорусские', 'Украинские', 'Польские', 'Немецкие', 'Итальянские']
-# Парадак раздзелаў унутры моўнай групы: (раздзел, катэгорыі iptv-org).
-# Канал трапляе ў першы раздзел, катэгорыі якога ў яго ёсць (спіс правяраецца ў парадку SUBCAT_MATCH).
-SUBCATS = ['Эфирные', 'Новости', 'Познавательные', 'Кино', 'Сериалы', 'Развлекательные',
-           'Музыка', 'Детские', 'Религиозные', 'Региональные', 'Прочие']
-SUBCAT_MATCH = [
-    ('Детские', {'kids', 'animation'}),
-    ('Религиозные', {'religious'}),
-    ('Музыка', {'music'}),
-    ('Кино', {'movies', 'classic'}),
-    ('Сериалы', {'series'}),
-    ('Познавательные', {'documentary', 'education', 'science', 'travel', 'outdoor', 'culture'}),
-    ('Новости', {'news', 'business', 'weather', 'legislative'}),
-    ('Развлекательные', {'entertainment', 'comedy', 'lifestyle', 'cooking', 'family', 'auto', 'relax', 'shop', 'interactive'}),
-    ('Эфирные', {'general', 'public'}),
-]
-# Парадак у групе «Спорт»: спачатку вядомыя сусветныя (у такім парадку), потым па мовах, усюды HD/4K першымі.
+# Мова вяшчання (з базы iptv-org) -> моўная група. Канал трапляе ў групу па мове, а не па краіне.
+LANG_GROUPS = {'rus': 'Российские', 'bel': 'Белорусские', 'ukr': 'Украинские',
+               'pol': 'Польские', 'deu': 'Немецкие', 'ita': 'Итальянские'}
+# Тэматычныя групы: такія каналы ідуць толькі сюды (не ў моўныя групы).
+THEME_GROUPS = ['Спорт', 'Кино', 'Сериалы', 'Познавательные', 'Природа', 'Новости', 'Музыка', 'Религиозные']
+# Парадак груп у плэйлісце
+GROUP_ORDER = ['Российские', 'Спорт', 'Кино', 'Сериалы', 'Познавательные', 'Природа', 'Новости', 'Музыка',
+               'Религиозные', 'Белорусские', 'Украинские', 'Польские', 'Немецкие', 'Итальянские']
+# Парадак моў унутры тэматычных груп: рускамоўныя, польскія, нямецкія, італьянскія, потым усё астатняе
+THEME_LANG_ORDER = ['rus', 'pol', 'deu', 'ita']
+NATURE_WORDS = re.compile(r'animal|nature|natur|wild|zoo|planet|ocean|safari|pets?\b|дикая|природ|животн|'
+                          r'зоо|охот|рыбал|планета|przyroda|zwierz|tier|natura|animali', re.I)
+# Дзіцячыя каналы не бярэм; гэта для тых, у каго ў базе няма жанру
+KIDS_WORDS = re.compile(r'\bkika\b|gulp|yoyo|cartoon|nickelodeon|nick jr|\bnick\b|disney|boing|baby|\bkids?\b|junior|'
+                        r'детск|мульт|карусель|малыш|bambini|kinder|dzieci|bajki', re.I)
+# Жанр па назве — для каналаў, у якіх у базе жанр не пазначаны або няправільны
+MOVIE_WORDS = re.compile(r'cine|movie|film|kino|кино|синема', re.I)
+THEME_OVERRIDES = {'Rai 4': 'Кино', 'Iris': 'Кино', 'Rai Movie': 'Кино', 'La7 Cinema': 'Кино', 'Cine34': 'Кино',
+                   'Rai Premium': 'Сериалы', 'Top Crime': 'Сериалы', 'Giallo': 'Сериалы', 'Mediaset Extra': 'Сериалы',
+                   'Rai 5': 'Познавательные', 'Rai Storia': 'Познавательные', 'Focus': 'Познавательные',
+                   'DMAX': 'Познавательные', 'Россия К': 'Познавательные', 'Культура': 'Познавательные'}
+# Асноўныя каналы тэматычных груп: стаяць першымі ў сваёй мове
+THEME_PRIORITY = ['Матч!', 'Матч ТВ', 'КХЛ', 'Беларусь 5', 'TVP Sport', 'Sport1', 'ORF Sport+', 'Rai Sport', 'Sportitalia',
+                  'Россия 24', 'Мир 24', 'Известия', 'РБК-ТВ', 'Беларусь 24', 'TVP Info', 'TVN24', 'Polsat News',
+                  'tagesschau24', 'n-tv', 'WELT', 'Rai News 24', 'Sky TG24', 'Россия К', 'Беларусь 3', 'Моя Планета',
+                  'Муз-ТВ', 'Спас', 'Союз']
+# У «Спорт» сярод «астатніх» спачатку вядомыя сусветныя
 WORLD_SPORT = ['Red Bull TV', 'FIFA+', 'Olympic Channel', 'beIN SPORTS XTRA', 'ESPN8 The Ocho', 'NFL Channel',
                'MLB', 'NBA', 'NHL', 'Tennis Channel', 'PGA TOUR', 'Stadium', 'World Poker Tour']
-SPORT_LANG_ORDER = ['RU', 'BY', 'UA', 'PL', 'DE', 'AT', 'IT', 'VA', 'SM']
 # Платныя каналы: у адкрытых зборках яны трапляюцца толькі як чужыя
 # ретрансляцыі, таму іх не бярэм (акрамя афіцыйных FAST-платформаў).
 PAID_BRANDS = re.compile(
@@ -66,7 +73,7 @@ PRIORITY = {
                     'Беларусь 5 Интернет', 'РТР-Беларусь', 'НТВ-Беларусь', 'Первый информационный'],
     'Украинские': ['Перший', '1+1 Україна', 'Інтер', 'ICTV', 'СТБ', 'Новий канал', 'ТЕТ', 'два плюс два',
                    'НТН', 'К1', 'Мега', 'Еспресо TV', '5 канал', '24 канал'],
-    'Польские': ['TVP1', 'TVP2', 'Polsat', 'TVN', 'TV4', 'TV Puls', 'TVP Info', 'TVN24', 'Polsat News',
+    'Польские': ['TTV', 'TVP1', 'TVP2', 'Polsat', 'TVN', 'TV4', 'TV Puls', 'TVP Info', 'TVN24', 'Polsat News',
                  'TVP Kultura', 'TVP Historia', 'TVP Polonia', 'TVP World', 'TV6', 'TVN 7', 'Puls 2',
                  'Super Polsat', 'Stopklatka TV', 'Fokus TV', 'WP TV', 'Nowa TV', 'TV Republika', 'TV Trwam'],
     'Немецкие': ['Das Erste', 'ZDF', 'RTL', 'SAT.1', 'ProSieben', 'VOX', 'kabel eins', 'RTL Zwei', '3sat', 'arte',
@@ -132,35 +139,66 @@ def load_db(db):
     for r in csv.DictReader(open(f'{db}/logos.csv', encoding='utf-8')):
         if r['channel'] not in logos or not r['feed']:
             logos[r['channel']] = r['url']
+    lang = {}          # асноўная мова вяшчання канала (rus, pol, deu...)
     regional = set()   # каналы, асноўная трансляцыя якіх — рэгіён або горад, а не ўся краіна
     for r in csv.DictReader(open(f'{db}/feeds.csv', encoding='utf-8')):
         if r['is_main'] == 'TRUE' and r['broadcast_area'].split(';')[0][:2] in ('s/', 'ct', 'r/'):
             regional.add(r['channel'])
-    return ch, logos, regional
+        if r['is_main'] == 'TRUE' and r['languages']:
+            lang.setdefault(r['channel'], r['languages'].split(';')[0])
+    by_name = {}       # (назва, краіна) -> запіс: для патокаў без tvg-id (напрыклад, з Free-TV)
+    for r in ch.values():
+        if r.get('closed'):
+            continue
+        for n in [r['name']] + [x for x in r['alt_names'].split(';') if x]:
+            by_name.setdefault((canon(n), r['country']), r)
+    return ch, logos, regional, lang, by_name
 
-def classify(country, cats, nsfw):
-    """Група канала: «Спорт» для ўсіх спартыўных, інакш моўная група краіны."""
+THEME_OVERRIDES_C = {canon(k): v for k, v in THEME_OVERRIDES.items()}
+
+COUNTRY_LANG = {'RU': 'rus', 'BY': 'bel', 'UA': 'ukr', 'PL': 'pol', 'DE': 'deu', 'AT': 'deu',
+                'IT': 'ita', 'VA': 'ita', 'SM': 'ita'}
+
+def classify(country, cats, nsfw, lang, name):
+    """Група канала. Дзіцячыя і 18+ не бярэм. Тэматычныя (спорт, кіно, навіны...) — у тэматычную групу,
+    астатнія — у групу сваёй мовы. Каналы чужых моў бярэм толькі ў тэматычныя групы."""
     cats = set(filter(None, cats.split(';')))
-    if nsfw or 'xxx' in cats:
+    if nsfw or cats & {'xxx', 'kids', 'animation'} or KIDS_WORDS.search(name):
         return None
-    if 'sports' in cats and (country in COUNTRY_GROUPS or country in SPORT_EXTRA_COUNTRIES):
-        return 'Спорт'
-    return COUNTRY_GROUPS.get(country)
-
-def subcat(cats, name, group, is_regional):
-    """Раздзел унутры моўнай групы."""
-    cats = set(filter(None, cats.split(';')))
-    sub = next((sc for sc, need in SUBCAT_MATCH if cats & need), 'Прочие')
-    if canon(name) in PRIORITY_IDX.get(group, {}) and sub in ('Развлекательные', 'Прочие'):
-        sub = 'Эфирные'            # асноўныя каналы краіны (ТНТ, СТС...) — у эфірных
-    if is_regional and sub in ('Эфирные', 'Новости', 'Прочие'):
-        sub = 'Региональные'
-    if sub == 'Эфирные' and canon(name) not in PRIORITY_IDX.get(group, {}):
-        sub = 'Региональные'       # у пачатку групы — толькі асноўныя агульнанацыянальныя каналы (спіс PRIORITY)
-    return sub
+    # беларускія і ўкраінскія каналы на рускай мове застаюцца ў сваёй краіне; з іншых краін — па мове
+    if country in COUNTRY_GROUPS and (not lang or lang in LANG_GROUPS):
+        lang_group = COUNTRY_GROUPS[country]
+    else:
+        lang_group = LANG_GROUPS.get(lang)
+    ours = bool(lang_group) or country in COUNTRY_GROUPS
+    if 'sports' in cats:
+        return 'Спорт' if ours or country in SPORT_EXTRA_COUNTRIES else None
+    if not ours:
+        return None
+    if cats & {'news', 'business', 'weather', 'legislative'} or re.match(r'RT\b|RTД|RT Д', name):
+        return 'Новости'
+    if 'religious' in cats:
+        return 'Религиозные'
+    if 'music' in cats:
+        return 'Музыка'
+    ov = THEME_OVERRIDES_C.get(canon(name))
+    if ov:
+        return ov
+    if 'outdoor' in cats or (cats & {'documentary', 'education', 'science', 'travel', 'culture'}
+                             and NATURE_WORDS.search(name)):
+        return 'Природа'
+    if cats & {'documentary', 'education', 'science', 'travel', 'culture'}:
+        return 'Познавательные'
+    if cats & {'movies', 'classic'}:
+        return 'Кино'
+    if 'series' in cats:
+        return 'Сериалы'
+    if MOVIE_WORDS.search(name) and canon(name) not in PRIORITY_IDX.get(lang_group, {}):
+        return 'Кино'
+    return lang_group      # эфірныя, забаўляльныя, рэгіянальныя і інш.; None для чужых моў
 
 def collect(iptv_dir, free_tv_text, db):
-    ch, logos, regional = load_db(db)
+    ch, logos, regional, langs, by_name = load_db(db)
     cands = {}
     sources = [(f, open(f, encoding='utf-8', errors='ignore').read()) for f in sorted(glob.glob(f'{iptv_dir}/*.m3u'))]
     sources.append(('free-tv', free_tv_text))
@@ -174,19 +212,24 @@ def collect(iptv_dir, free_tv_text, db):
             rec = ch.get(tid)
             if rec and rec.get('closed'):
                 continue
+            if not rec:   # няма tvg-id: шукаем канал у базе па назве і краіне
+                c0 = e['attrs'].get('tvg-country', fcountry).upper()
+                rec = by_name.get((canon(clean_name(e['name'])), c0))
+                if rec: tid = rec['id']
             country = (rec['country'] if rec else e['attrs'].get('tvg-country', fcountry)).upper()
             name = clean_name(rec['name'] if rec else e['name'])
-            if rec and country in ('RU', 'BY', 'UA'):
+            lang = langs.get(tid) or COUNTRY_LANG.get(country)
+            if rec and (country in ('RU', 'BY', 'UA') or lang in ('rus', 'bel', 'ukr')):
                 cyr = [n for n in rec['alt_names'].split(';') if re.search('[а-яёіўє]', n, re.I)]
                 if cyr: name = clean_name(cyr[0])
             if tid not in FREE_CHANNEL_IDS and PAID_BRANDS.search(name) and not OFFICIAL_HOSTS.search(url + fname):
                 continue
-            grp = classify(country, rec['categories'] if rec else '', rec and rec['is_nsfw'] == 'TRUE')
+            grp = classify(country, rec['categories'] if rec else '', rec and rec['is_nsfw'] == 'TRUE', lang, name)
             if not grp:
                 continue
-            sub = subcat(rec['categories'] if rec else '', name, grp, bool(rec) and tid in regional)
             key = tid or norm(name) + '.' + country.lower()
-            c = cands.setdefault(key, {'id': key, 'name': name, 'country': country, 'group': grp, 'sub': sub,
+            c = cands.setdefault(key, {'id': key, 'name': name, 'country': country, 'group': grp, 'lang': lang,
+                                       'regional': bool(rec) and tid in regional,
                                        'logo': logos.get(tid) or e['attrs'].get('tvg-logo', ''),
                                        'alt': (rec['alt_names'].split(';') if rec and rec['alt_names'] else []),
                                        'streams': []})
@@ -286,30 +329,25 @@ async def check_all(streams):
     return dict(zip((s['url'] for s in streams), res))
 
 WORLD_SPORT_C = [canon(n) for n in WORLD_SPORT]
+ALL_PRIORITY = {canon(n): i for i, n in reversed(list(enumerate(THEME_PRIORITY)))}
+for _g, _lst in PRIORITY.items():
+    for _i, _n in enumerate(_lst):
+        ALL_PRIORITY.setdefault(canon(_n), 100 + _i)
 
 def sort_key(c):
+    """Моўныя групы: асноўныя (PRIORITY) -> агульнанацыянальныя -> рэгіянальныя, усюды HD першымі.
+    Тэматычныя: па мове (рус, пол, ням, італ, астатнія), унутры — асноўныя, потым HD, потым па назве."""
     g = GROUP_ORDER.index(c['group'])
     h = -(c['best'].get('h') or 0)
-    if c['group'] == 'Спорт':
-        cn = canon(c['name'])
-        world = next((i for i, w in enumerate(WORLD_SPORT_C) if cn.startswith(w)), None)
-        if world is not None:
-            return (g, 0, world, h, c['name'].lower())
-        lang = SPORT_LANG_ORDER.index(c['country']) if c['country'] in SPORT_LANG_ORDER else len(SPORT_LANG_ORDER)
-        return (g, 1, lang, h, c['name'].lower())
-    return (g, SUBCATS.index(c['sub']), PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), 0, c['name'].lower())
-
-SPORT_LANG_NAMES = {'RU': 'Российские', 'BY': 'Белорусские', 'UA': 'Украинские', 'PL': 'Польские',
-                    'DE': 'Немецкие', 'AT': 'Немецкие', 'IT': 'Итальянские', 'VA': 'Итальянские', 'SM': 'Итальянские'}
+    cn = canon(c['name'])
+    if c['group'] in THEME_GROUPS:
+        lang = THEME_LANG_ORDER.index(c['lang']) if c['lang'] in THEME_LANG_ORDER else len(THEME_LANG_ORDER)
+        world = next((i for i, w in enumerate(WORLD_SPORT_C) if cn.startswith(w)), 999) if c['group'] == 'Спорт' else 999
+        return (g, lang, min(world, ALL_PRIORITY.get(cn, 999)), h, c['name'].lower())
+    return (g, PRIORITY_IDX.get(c['group'], {}).get(cn, 999), 1 if c['regional'] else 0, h, c['name'].lower())
 
 def shown_group(c):
-    """Назва групы ў плэеры: раздзел бачны як асобная група («Российские · Сериалы», «Спорт · Мировые»)."""
-    if c['group'] == 'Спорт':
-        cn = canon(c['name'])
-        if any(cn.startswith(w) for w in WORLD_SPORT_C):
-            return 'Спорт · Мировые'
-        return 'Спорт · ' + SPORT_LANG_NAMES.get(c['country'], 'Другие')
-    return f"{c['group']} · {c['sub']}"
+    return c['group']
 
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
