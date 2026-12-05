@@ -26,6 +26,8 @@ NATURE_WORDS = re.compile(r'animal|nature|natur|wild|zoo|planet|ocean|safari|pet
 # Дзіцячыя каналы не бярэм; гэта для тых, у каго ў базе няма жанру
 KIDS_WORDS = re.compile(r'\bkika\b|gulp|yoyo|cartoon|nickelodeon|nick jr|\bnick\b|disney|boing|baby|\bkids?\b|junior|'
                         r'детск|мульт|карусель|малыш|bambini|kinder|dzieci|bajki', re.I)
+RELIGIOUS_WORDS = re.compile(r'ewtn|trwam|bibel|k-tv|\bspas\b|спас|\bсоюз\b|telepace|padre pio|tv2000|'
+                             r'radio maria|maryja|bible|gospel|hope channel|церк|правосл', re.I)
 # Жанр па назве — для каналаў, у якіх у базе жанр не пазначаны або няправільны
 MOVIE_WORDS = re.compile(r'cine|movie|film|kino|кино|синема', re.I)
 THEME_OVERRIDES = {'Rai 4': 'Кино', 'Iris': 'Кино', 'Rai Movie': 'Кино', 'La7 Cinema': 'Кино', 'Cine34': 'Кино',
@@ -40,7 +42,7 @@ THEME_OVERRIDES = {'Rai 4': 'Кино', 'Iris': 'Кино', 'Rai Movie': 'Кин
 THEME_PRIORITY = ['Матч!', 'Матч ТВ', 'КХЛ', 'Беларусь 5', 'TVP Sport', 'Sport1', 'ORF Sport+', 'Rai Sport', 'Sportitalia',
                   'Россия 24', 'Мир 24', 'Известия', 'РБК-ТВ', 'Беларусь 24', 'TVP Info', 'TVN24', 'Polsat News',
                   'tagesschau24', 'n-tv', 'WELT', 'Rai News 24', 'Sky TG24', 'Россия К', 'Беларусь 3', 'Моя Планета',
-                  'Муз-ТВ', 'Спас', 'Союз']
+                  'Муз-ТВ', 'Спас', 'Союз', 'TV Trwam', 'EWTN Poland', 'EWTN', 'Bibel TV', 'K-TV', 'TV2000', 'Telepace 1']
 # У «Спорт» сярод «астатніх» спачатку вядомыя сусветныя
 WORLD_SPORT = ['Red Bull TV', 'FIFA+', 'Olympic Channel', 'beIN SPORTS XTRA', 'ESPN8 The Ocho', 'NFL Channel',
                'MLB', 'NBA', 'NHL', 'Tennis Channel', 'PGA TOUR', 'Stadium', 'World Poker Tour']
@@ -184,7 +186,7 @@ def classify(country, cats, nsfw, lang, name):
         return None
     if cats & {'news', 'business', 'weather', 'legislative'} or re.match(r'RT\b|RTД|RT Д', name):
         return 'Новости'
-    if 'religious' in cats:
+    if 'religious' in cats or RELIGIOUS_WORDS.search(name):
         return 'Религиозные'
     if 'music' in cats:
         return 'Музыка'
