@@ -299,6 +299,18 @@ def sort_key(c):
         return (g, 1, lang, h, c['name'].lower())
     return (g, SUBCATS.index(c['sub']), PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), 0, c['name'].lower())
 
+SPORT_LANG_NAMES = {'RU': 'Российские', 'BY': 'Белорусские', 'UA': 'Украинские', 'PL': 'Польские',
+                    'DE': 'Немецкие', 'AT': 'Немецкие', 'IT': 'Итальянские', 'VA': 'Итальянские', 'SM': 'Итальянские'}
+
+def shown_group(c):
+    """Назва групы ў плэеры: раздзел бачны як асобная група («Российские · Сериалы», «Спорт · Мировые»)."""
+    if c['group'] == 'Спорт':
+        cn = canon(c['name'])
+        if any(cn.startswith(w) for w in WORLD_SPORT_C):
+            return 'Спорт · Мировые'
+        return 'Спорт · ' + SPORT_LANG_NAMES.get(c['country'], 'Другие')
+    return f"{c['group']} · {c['sub']}"
+
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
@@ -373,7 +385,7 @@ def main():
                     continue
                 name = c['name'] + (' 4K' if key == 'best_hd' and st['h'] >= 2160 and '4k' not in c['name'].lower() else '')
                 f.write(f'#EXTINF:-1 tvg-id="{c["id"]}" tvg-name="{esc(c["name"])}" tvg-logo="{c["logo"]}" '
-                        f'group-title="{c["group"]}",{name}\n')
+                        f'group-title="{shown_group(c)}",{name}\n')
                 for o in st['opts']: f.write(o + '\n')
                 f.write(st['url'] + '\n')
                 n += 1
