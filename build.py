@@ -155,6 +155,8 @@ def subcat(cats, name, group, is_regional):
         sub = 'Эфирные'            # асноўныя каналы краіны (ТНТ, СТС...) — у эфірных
     if is_regional and sub in ('Эфирные', 'Новости', 'Прочие'):
         sub = 'Региональные'
+    if sub == 'Эфирные' and canon(name) not in PRIORITY_IDX.get(group, {}):
+        sub = 'Региональные'       # у пачатку групы — толькі асноўныя агульнанацыянальныя каналы (спіс PRIORITY)
     return sub
 
 def collect(iptv_dir, free_tv_text, db):
