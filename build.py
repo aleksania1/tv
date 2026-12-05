@@ -174,7 +174,10 @@ def build_epg(chans, out_path, cache_dir):
     for i, (url, _) in enumerate(EPG_SOURCES):
         fn = os.path.join(cache_dir, f'epg{i}.xml.gz')
         try:
-            urllib.request.urlretrieve(url, fn); files.append((i, fn))
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'})
+            with urllib.request.urlopen(req, timeout=180) as r, open(fn, 'wb') as fh:
+                fh.write(r.read())
+            files.append((i, fn))
         except Exception as ex:
             print('EPG недаступны:', url, ex, file=sys.stderr); continue
         try:
