@@ -33,7 +33,8 @@ OFFICIAL_HOSTS = re.compile(r'pluto\.tv|samsung|plex\.tv|rakuten|roku|amagi|wurl
                             r'xumo|distro\.tv|tubi|stirr|sportstribal', re.I)
 FREE_CHANNEL_IDS = {'Match.ru'}  # федэральны «Матч ТВ» бясплатны, яго пакідаем
 FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8'
-MAX_FAILS = 3               # колькі дзён запар паток можа не адказваць
+MAX_FAILS = 1               # паток, які сёння не прайшоў праверку, у плэйліст не трапляе
+GEO_OK_COUNTRIES = {'IT', 'VA', 'SM'}   # глядач у Італіі: гео-абмежаваныя каналы гэтых краін пакідаем
 # Серверы, якія замест эфіру паказваюць рэкламу або застаўку, не бярэм зусім.
 BAD_HOSTS = re.compile(r'cinerama\.uz', re.I)
 # Афіцыйныя серверы тэлеканалаў: з некалькіх рабочых патокаў бярэцца спачатку такі.
@@ -184,36 +185,65 @@ def collect(iptv_dir, free_tv_text, db):
     return list(merged.values())
 
 # ------------------------------------------------------- праверка патокаў
+GEO = (401, 403, 451)
+
+def looks_like_video(b):
+    """Пачатак сегмента: MPEG-TS (0x47), fMP4 (ftyp/moof/styp), аўдыя AAC/ID3. HTML/заглушка не падыходзіць."""
+    if not b:
+        return False
+    if b[0] == 0x47 or b[:3] == b'ID3' or (len(b) > 1 and b[0] == 0xFF and (b[1] & 0xF0) == 0xF0):
+        return True
+    return any(t in b[:64] for t in (b'ftyp', b'moof', b'styp', b'sidx'))
+
 async def check_one(sess, s, sem):
-    import aiohttp
+    """Поўная праверка: майстар-плэйліст -> плэйліст сегментаў -> сам відэасегмент.
+    Вяртае (стан, адбітак, вышыня кадра). Стан: ok / geo (доступ забаронены) / dead."""
     hdr = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'}
     for o in s['opts']:
         if 'http-user-agent=' in o: hdr['User-Agent'] = o.split('=', 1)[1]
         if 'http-referrer=' in o: hdr['Referer'] = o.split('=', 1)[1]
+    async def get(url, n=65536):
+        async with sess.get(url, headers=hdr, allow_redirects=True) as r:
+            return r.status, str(r.url), (await r.content.read(n)) if r.status in (200, 206) else b''
+    result = ('dead', None, None)
     async with sem:
-        try:
-            async with sess.get(s['url'], headers=hdr, allow_redirects=True) as r:
-                if r.status in (401, 403, 451):
+        for attempt in range(2):          # другая спроба: адсеяць выпадковыя збоі сеткі
+            try:
+                st, url, raw = await get(s['url'])
+                if st in GEO:
                     return 'geo', None, None
-                if r.status != 200:
-                    return 'dead', None, None
-                body = (await r.content.read(65536)).decode('utf-8', 'ignore')
-                if '.m3u8' in s['url'] or '#EXTM3U' in body:
-                    if '#EXTM3U' not in body:
-                        return 'dead', None, None
-                    sub = [l for l in body.splitlines() if l and not l.startswith('#')]
-                    # сапраўднае разрозненне: найбольшая вышыня з RESOLUTION=ШxВ у майстар-плэйлісце
-                    heights = [int(h) for h in re.findall(r'RESOLUTION=\d+x(\d+)', body)]
-                    height = max(heights) if heights else None
-                    if sub and '#EXT-X-STREAM-INF' in body:
-                        async with sess.get(urljoin(str(r.url), sub[0]), headers=hdr) as r2:
-                            if r2.status != 200:
-                                return ('geo' if r2.status in (401, 403, 451) else 'dead'), None, height
-                            body = (await r2.content.read(65536)).decode('utf-8', 'ignore')
-                    return 'ok', fingerprint(body), height
-                return 'ok', None, None
-        except Exception:
-            return 'dead', None, None
+                if st != 200:
+                    result = ('dead', None, None); continue
+                body = raw.decode('utf-8', 'ignore')
+                if '<MPD' in body:                      # DASH
+                    return 'ok', None, None
+                if '#EXTM3U' not in body:
+                    return ('ok', None, None) if looks_like_video(raw) else ('dead', None, None)
+                heights = [int(h) for h in re.findall(r'RESOLUTION=\d+x(\d+)', body)]
+                height = max(heights) if heights else None
+                lines = [l.strip() for l in body.splitlines() if l.strip() and not l.startswith('#')]
+                if '#EXT-X-STREAM-INF' in body and lines:
+                    # бярэм варыянт з найбольшым разрозненнем, бо яго і будзе гуляць плэер на ТБ
+                    variants = re.findall(r'#EXT-X-STREAM-INF:([^\n]*)\n\s*([^#\s][^\n]*)', body)
+                    best = max(variants, key=lambda v: int((re.search(r'RESOLUTION=\d+x(\d+)', v[0]) or [0, 0])[1]))[1].strip() if variants else lines[0]
+                    st, url, raw = await get(urljoin(url, best))
+                    if st != 200:
+                        return ('geo' if st in GEO else 'dead'), None, height
+                    body = raw.decode('utf-8', 'ignore')
+                    lines = [l.strip() for l in body.splitlines() if l.strip() and not l.startswith('#')]
+                if not lines:
+                    result = ('dead', None, height); continue
+                seg = urljoin(url, lines[-1])           # апошні (самы свежы) сегмент
+                st2, _, data = await get(seg, 2048)
+                if st2 in GEO:
+                    return 'geo', None, height
+                encrypted = '#EXT-X-KEY:METHOD=AES' in body or 'SAMPLE-AES' in body   # зашыфраваныя сегменты не распазнаць па байтах
+                if st2 not in (200, 206) or not (encrypted or looks_like_video(data)):
+                    result = ('dead', None, height); continue
+                return 'ok', fingerprint(body), height
+            except Exception:
+                result = ('dead', None, None)
+    return result
 
 def fingerprint(media_playlist):
     """Адбітак плэйліста сегментаў: калі ён аднолькавы ў розных каналаў, гэта адна і тая ж застаўка."""
@@ -226,7 +256,7 @@ def fingerprint(media_playlist):
 async def check_all(streams):
     import aiohttp
     sem = asyncio.Semaphore(150)
-    tmo = aiohttp.ClientTimeout(total=15, connect=8)
+    tmo = aiohttp.ClientTimeout(total=20, connect=8)
     async with aiohttp.ClientSession(timeout=tmo, connector=aiohttp.TCPConnector(ssl=False, limit=0)) as sess:
         res = await asyncio.gather(*(check_one(sess, s, sem) for s in streams))
     return dict(zip((s['url'] for s in streams), res))
@@ -280,14 +310,17 @@ def main():
                 st['fails'] = st.get('fails', 0) + 1
             new_state[s['url']] = st
             usable = (r == 'ok') or (st.get('ever_ok') and st['fails'] < MAX_FAILS) or \
-                     (r == 'geo' and c['country'] in COUNTRY_GROUPS)
+                     (r == 'geo' and c['country'] in GEO_OK_COUNTRIES)
             if usable:
                 shifted = bool(re.search(r'plus\d|_\+\d|orbita|_moscow\+', s['url'], re.I))  # версіі са зрухам часу (+1, +2...)
-                alive.append((r == 'ok', not shifted, bool(OFFICIAL_STREAMS.search(s['url'])), not s['not247'], s['h'], s))
+                official = bool(OFFICIAL_STREAMS.search(s['url']))
+                # патокі з голым IP-адрасам — звычайна чужыя ретрансляцыі, часта з абмежаваннем доступу
+                bare_ip = bool(re.match(r'https?://\d+\.\d+\.\d+\.\d+', s['url']))
+                alive.append((r == 'ok', not shifted, official, not bare_ip, not s['not247'], s['h'], s))
         if alive:
-            alive.sort(key=lambda t: t[:5], reverse=True)
-            c['best'] = alive[0][5]
-            hd = [t[5] for t in alive if t[5]['h'] >= HD_MIN_HEIGHT]
+            alive.sort(key=lambda t: t[:6], reverse=True)
+            c['best'] = alive[0][6]
+            hd = [t[6] for t in alive if t[6]['h'] >= HD_MIN_HEIGHT]
             c['best_hd'] = hd[0] if hd else None
             final.append(c)
     final.sort(key=lambda c: (GROUP_ORDER.index(c['group']),
