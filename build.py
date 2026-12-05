@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Збірка плэйліста IPTV з EPG па групах. Запускаецца штодня праз GitHub Actions."""
 import argparse, asyncio, csv, glob, gzip, json, os, re, sys, time
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin
 
@@ -32,19 +31,9 @@ PAID_BRANDS = re.compile(
     r'canal\+|nba tv|nfl network|nhl network|golf channel|boks tv|бокс тв|khl prime', re.I)
 OFFICIAL_HOSTS = re.compile(r'pluto\.tv|samsung|plex\.tv|rakuten|roku|amagi|wurl|'
                             r'xumo|distro\.tv|tubi|stirr|sportstribal', re.I)
-EPG_SOURCES = [             # (URL, краіны, якім аддаецца перавага)
-    ('https://iptvx.one/epg/epg_noarch.xml.gz', {'RU', 'BY', 'UA'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz', {'PL'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz', {'DE', 'AT'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz', {'IT', 'VA', 'SM'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz', {'UK', 'GB'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz', {'US'}),
-    ('https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz', {'US'}),
-]
 FREE_CHANNEL_IDS = {'Match.ru'}  # федэральны «Матч ТВ» бясплатны, яго пакідаем
 FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8'
 MAX_FAILS = 3               # колькі дзён запар паток можа не адказваць
-EPG_DAYS = 3
 # ----------------------------------------------------------------------
 
 def parse_m3u(text):
@@ -166,61 +155,6 @@ async def check_all(streams):
         res = await asyncio.gather(*(check_one(sess, s, sem) for s in streams))
     return dict(zip((s['url'] for s in streams), res))
 
-# ------------------------------------------------------------------ EPG
-def build_epg(chans, out_path, cache_dir):
-    import urllib.request
-    idx = {}   # norm name -> [(src_i, epg_id)]
-    files = []
-    for i, (url, _) in enumerate(EPG_SOURCES):
-        fn = os.path.join(cache_dir, f'epg{i}.xml.gz')
-        try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'})
-            with urllib.request.urlopen(req, timeout=180) as r, open(fn, 'wb') as fh:
-                fh.write(r.read())
-            files.append((i, fn))
-        except Exception as ex:
-            print('EPG недаступны:', url, ex, file=sys.stderr); continue
-        try:
-            for _, el in ET.iterparse(gzip.open(fn), events=('end',)):
-                if el.tag == 'channel':
-                    for dn in el.findall('display-name'):
-                        if dn.text: idx.setdefault(norm(dn.text), []).append((i, el.get('id')))
-                    el.clear()
-                elif el.tag == 'programme':
-                    el.clear()
-        except Exception as ex:
-            print('EPG сапсаваны:', url, ex, file=sys.stderr)
-    want = {}  # (src_i, epg_id) -> our id
-    matched = 0
-    for c in chans:
-        hits = []
-        for n in [c['name']] + c['alt']:
-            hits += idx.get(norm(n), [])
-        if not hits: continue
-        hits.sort(key=lambda h: 0 if c['country'] in EPG_SOURCES[h[0]][1] else 1)
-        want.setdefault(hits[0], c['id']); matched += 1
-    now = datetime.now(timezone.utc)
-    lo, hi = (now - timedelta(hours=6)).strftime('%Y%m%d%H%M%S'), (now + timedelta(days=EPG_DAYS)).strftime('%Y%m%d%H%M%S')
-    with gzip.open(out_path, 'wt', encoding='utf-8') as out:
-        out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv>\n')
-        for c in chans:
-            out.write(f'<channel id="{esc(c["id"])}"><display-name>{esc(c["name"])}</display-name></channel>\n')
-        for i, fn in files:
-            try:
-                for _, el in ET.iterparse(gzip.open(fn), events=('end',)):
-                    if el.tag == 'programme':
-                        our = want.get((i, el.get('channel')))
-                        if our and lo <= el.get('start', '')[:14] <= hi:
-                            el.set('channel', our)
-                            out.write(ET.tostring(el, encoding='unicode'))
-                        el.clear()
-                    elif el.tag == 'channel':
-                        el.clear()
-            except Exception:
-                pass
-        out.write('</tv>\n')
-    return matched
-
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
 
@@ -230,7 +164,7 @@ def main():
     ap.add_argument('--iptv', required=True); ap.add_argument('--db', required=True)
     ap.add_argument('--free-tv', required=True); ap.add_argument('--out', required=True)
     ap.add_argument('--base-url', default=''); ap.add_argument('--state', default='')
-    ap.add_argument('--no-check', action='store_true'); ap.add_argument('--no-epg', action='store_true')
+    ap.add_argument('--no-check', action='store_true'); ap.add_argument('--work', default='.')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     chans = collect(a.iptv, open(a.free_tv, encoding='utf-8', errors='ignore').read(), a.db)
@@ -274,7 +208,9 @@ def main():
             for o in c['best']['opts']: f.write(o + '\n')
             f.write(c['best']['url'] + '\n')
     json.dump(new_state, open(os.path.join(a.out, 'state.json'), 'w'))
-    matched = 0 if a.no_epg else build_epg(final, os.path.join(a.out, 'epg.xml.gz'), a.out + '/../')
+    json.dump([{k: c[k] for k in ('id', 'name', 'alt', 'country', 'group')} for c in final],
+              open(os.path.join(a.work, 'channels.json'), 'w'), ensure_ascii=False)
+    matched = 0   # epg.py дапіша колькасць каналаў з праграмай
     from collections import Counter
     stats = Counter(c['group'] for c in final)
     report = {'updated': datetime.now(timezone.utc).isoformat(timespec='minutes'), 'channels': len(final),
