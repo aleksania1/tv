@@ -54,6 +54,7 @@ PAID_BRANDS = re.compile(
     r'canal\+|nba tv|nfl network|nhl network|golf channel|boks tv|бокс тв|khl prime', re.I)
 OFFICIAL_HOSTS = re.compile(r'pluto\.tv|samsung|plex\.tv|rakuten|roku|amagi|wurl|'
                             r'xumo|distro\.tv|tubi|stirr|sportstribal', re.I)
+NAME_FIXES = {'STV.by': 'СТВ', 'BelsatTV.pl': 'Белсат'}   # няправільныя назвы ў базе
 FREE_CHANNEL_IDS = {'Match.ru'}  # федэральны «Матч ТВ» бясплатны, яго пакідаем
 FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8'
 MAX_FAILS = 1               # паток, які сёння не прайшоў праверку, у плэйліст не трапляе
@@ -73,8 +74,8 @@ PRIORITY = {
                    'Россия 24', 'Общественное Телевидение России', 'ТВ Центр', 'РЕН ТВ', 'СТС', 'Домашний',
                    'ТВ-3', 'Пятница!', 'Звезда', 'Мир', 'Спас', 'Карусель', 'Муз-ТВ', 'Че!', 'Суббота!',
                    'Ю', 'ТНТ4', 'Мир 24', 'Известия', 'Москва 24'],
-    'Белорусские': ['Беларусь 1', 'Беларусь 2', 'Беларусь 3', 'ОНТ', 'СТВ', 'Беларусь 24', 'Беларусь 4',
-                    'Беларусь 5 Интернет', 'РТР-Беларусь', 'НТВ-Беларусь', 'Первый информационный'],
+    'Белорусские': ['Беларусь 1', 'Беларусь 2', 'ОНТ', 'СТВ', 'Белсат', 'НТВ-Беларусь', 'РТР-Беларусь', 'ЯСНАе TV',
+                    'Беларусь 4', 'Беларусь 5 Интернет', 'Первый информационный', 'Мир'],
     'Украинские': ['Перший', '1+1 Україна', 'Інтер', 'ICTV', 'СТБ', 'Новий канал', 'ТЕТ', 'два плюс два',
                    'НТН', 'К1', 'Мега', 'Еспресо TV', '5 канал', '24 канал'],
     'Польские': ['TTV', 'TVP1', 'TVP2', 'Polsat', 'TVN', 'TV4', 'TV Puls', 'TVP Info', 'TVN24', 'Polsat News',
@@ -170,7 +171,9 @@ def classify(country, cats, nsfw, lang, name):
     if nsfw or cats & {'xxx', 'kids', 'animation'} or KIDS_WORDS.search(name):
         return None
     # беларускія і ўкраінскія каналы на рускай мове застаюцца ў сваёй краіне; з іншых краін — па мове
-    if country in COUNTRY_GROUPS and (not lang or lang in LANG_GROUPS):
+    if lang in LANG_GROUPS and lang != 'rus':
+        lang_group = LANG_GROUPS[lang]          # напрыклад, Белсат (Польшча, па-беларуску) -> Белорусские
+    elif country in COUNTRY_GROUPS and (not lang or lang in LANG_GROUPS):
         lang_group = COUNTRY_GROUPS[country]
     else:
         lang_group = LANG_GROUPS.get(lang)
@@ -226,6 +229,7 @@ def collect(iptv_dir, free_tv_text, db):
             if rec and (country in ('RU', 'BY', 'UA') or lang in ('rus', 'bel', 'ukr')):
                 cyr = [n for n in rec['alt_names'].split(';') if re.search('[а-яёіўє]', n, re.I)]
                 if cyr: name = clean_name(cyr[0])
+            name = NAME_FIXES.get(tid, name)
             if tid not in FREE_CHANNEL_IDS and PAID_BRANDS.search(name) and not OFFICIAL_HOSTS.search(url + fname):
                 continue
             grp = classify(country, rec['categories'] if rec else '', rec and rec['is_nsfw'] == 'TRUE', lang, name)
