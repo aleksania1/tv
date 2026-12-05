@@ -48,9 +48,7 @@ FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3
 MAX_FAILS = 1               # паток, які сёння не прайшоў праверку, у плэйліст не трапляе
 GEO_OK_COUNTRIES = {'IT', 'VA', 'SM'}   # глядач у Італіі: гео-абмежаваныя каналы гэтых краін пакідаем
 # Серверы, якія замест эфіру паказваюць рэкламу або застаўку, не бярэм зусім.
-BAD_HOSTS = re.compile(r'cinerama\.uz|televizor-24-tochka|zabava-htlive|workers\.dev|'
-                       r'^https?://\d+\.\d+\.\d+\.\d+', re.I)
-# ^ таксама чужыя ретрансляцыі з голым IP-адрасам: з Італіі яны звычайна не адкрываюцца
+BAD_HOSTS = re.compile(r'cinerama\.uz', re.I)
 # Афіцыйныя серверы тэлеканалаў: з некалькіх рабочых патокаў бярэцца спачатку такі.
 OFFICIAL_STREAMS = re.compile(
     r'smotrim\.ru|vgtrk|\.ntv\.ru|mirtv\.|tvc-hls|tvzvezda|1tv\.ru|matchtv|ctc\.ru|rutube\.ru|'
