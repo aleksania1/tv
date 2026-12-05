@@ -233,7 +233,8 @@ async def check_one(sess, s, sem):
                     lines = [l.strip() for l in body.splitlines() if l.strip() and not l.startswith('#')]
                 if not lines:
                     result = ('dead', None, height); continue
-                seg = urljoin(url, lines[-1])           # апошні (самы свежы) сегмент
+                # не самы апошні сегмент: на CDN ён часам яшчэ не гатовы, і рабочы канал выглядае мёртвым
+                seg = urljoin(url, lines[max(0, len(lines) // 2 - attempt)])
                 st2, _, data = await get(seg, 2048)
                 if st2 in GEO:
                     return 'geo', None, height
