@@ -34,6 +34,14 @@ OFFICIAL_HOSTS = re.compile(r'pluto\.tv|samsung|plex\.tv|rakuten|roku|amagi|wurl
 FREE_CHANNEL_IDS = {'Match.ru'}  # федэральны «Матч ТВ» бясплатны, яго пакідаем
 FREE_TV_URL = 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8'
 MAX_FAILS = 3               # колькі дзён запар паток можа не адказваць
+# Серверы, якія замест эфіру паказваюць рэкламу або застаўку, не бярэм зусім.
+BAD_HOSTS = re.compile(r'cinerama\.uz', re.I)
+# Афіцыйныя серверы тэлеканалаў: з некалькіх рабочых патокаў бярэцца спачатку такі.
+OFFICIAL_STREAMS = re.compile(
+    r'smotrim\.ru|vgtrk|\.ntv\.ru|mirtv\.|tvc-hls|tvzvezda|1tv\.ru|matchtv|ctc\.ru|rutube\.ru|'
+    r'tvr\.by|ont\.by|belarus|suspilne|tvp\.pl|polsat|tvn\.pl|rai\.it|mediaset|la7\.it|'
+    r'zdf|daserste|ard-?live|wdr\.de|ndr\.de|br\.de|swr\.de|mdr\.de|hr-|rbb|dw\.com|dwamdstream', re.I)
+PLACEHOLDER_MIN_CHANNELS = 3   # аднолькавы змест у столькіх розных каналаў = застаўка
 # Парадак каналаў унутры груп: спачатку гэтыя (у такім парадку), потым астатнія па алфавіце.
 PRIORITY = {
     'Российские': ['ТНТ', 'Первый канал', 'Россия 1', 'НТВ', 'Пятый канал', 'Россия К', 'Культура',
@@ -132,7 +140,7 @@ def collect(iptv_dir, free_tv_text, db):
         fcountry = os.path.basename(fname).split('_')[0].split('.')[0].upper()
         for e in parse_m3u(text):
             url = e['url']
-            if 'twitch.tv' in url or 'youtube.com' in url:
+            if 'twitch.tv' in url or 'youtube.com' in url or BAD_HOSTS.search(url):
                 continue
             tid = e['attrs'].get('tvg-id', '').split('@')[0]
             rec = ch.get(tid)
@@ -148,6 +156,10 @@ def collect(iptv_dir, free_tv_text, db):
             grp = classify(country, rec['categories'] if rec else '', rec and rec['is_nsfw'] == 'TRUE')
             if not grp:
                 continue
+            # асноўныя каналы краіны (спіс PRIORITY) застаюцца ў сваёй краіне, нават калі яны «тэматычныя»
+            cg = COUNTRY_GROUPS.get(country)
+            if cg and grp != cg and grp != 'Спорт' and canon(name) in PRIORITY_IDX.get(cg, {}):
+                grp = cg
             key = tid or norm(name) + '.' + country.lower()
             c = cands.setdefault(key, {'id': key, 'name': name, 'country': country, 'group': grp,
                                        'logo': logos.get(tid) or e['attrs'].get('tvg-logo', ''),
@@ -181,20 +193,31 @@ async def check_one(sess, s, sem):
         try:
             async with sess.get(s['url'], headers=hdr, allow_redirects=True) as r:
                 if r.status in (401, 403, 451):
-                    return 'geo'
+                    return 'geo', None
                 if r.status != 200:
-                    return 'dead'
+                    return 'dead', None
                 body = (await r.content.read(65536)).decode('utf-8', 'ignore')
                 if '.m3u8' in s['url'] or '#EXTM3U' in body:
                     if '#EXTM3U' not in body:
-                        return 'dead'
+                        return 'dead', None
                     sub = [l for l in body.splitlines() if l and not l.startswith('#')]
                     if sub and '#EXT-X-STREAM-INF' in body:
                         async with sess.get(urljoin(str(r.url), sub[0]), headers=hdr) as r2:
-                            return 'ok' if r2.status == 200 else ('geo' if r2.status in (401, 403, 451) else 'dead')
-                return 'ok'
+                            if r2.status != 200:
+                                return ('geo' if r2.status in (401, 403, 451) else 'dead'), None
+                            body = (await r2.content.read(65536)).decode('utf-8', 'ignore')
+                    return 'ok', fingerprint(body)
+                return 'ok', None
         except Exception:
-            return 'dead'
+            return 'dead', None
+
+def fingerprint(media_playlist):
+    """Адбітак плэйліста сегментаў: калі ён аднолькавы ў розных каналаў, гэта адна і тая ж застаўка."""
+    seq = re.search(r'#EXT-X-MEDIA-SEQUENCE:(\d+)', media_playlist)
+    segs = [l.split('?')[0].rsplit('/', 1)[-1] for l in media_playlist.splitlines() if l and not l.startswith('#')]
+    if len(segs) < 2:
+        return None
+    return (seq.group(1) if seq else '') + '|' + '|'.join(segs[-3:])
 
 async def check_all(streams):
     import aiohttp
@@ -225,12 +248,24 @@ def main():
     print(f'Каналаў-кандыдатаў: {len(chans)}, патокаў: {len(all_streams)}')
     res = {} if a.no_check else asyncio.run(check_all(all_streams))
     today = time.strftime('%Y-%m-%d')
+    # застаўкі: аднолькавы змест у некалькіх розных каналаў
+    fp_chans = {}
+    for c in chans:
+        for s in c['streams']:
+            fp = (res.get(s['url']) or (None, None))[1]
+            if fp: fp_chans.setdefault(fp, set()).add(c['id'])
+    bad_fp = {fp for fp, ids in fp_chans.items() if len(ids) >= PLACEHOLDER_MIN_CHANNELS}
+    if bad_fp:
+        print(f'Застаўкі замест эфіру: {sum(len(fp_chans[f]) for f in bad_fp)} патокаў')
     new_state, final = {}, []
     for c in chans:
         alive = []
         for s in c['streams']:
             st = dict(state.get(s['url'], {'fails': 0, 'ever_ok': False}))
-            r = res.get(s['url'], 'ok')
+            r, fp = res.get(s['url'], ('ok', None))
+            if fp in bad_fp:
+                new_state[s['url']] = {'fails': MAX_FAILS, 'ever_ok': False, 'placeholder': True}
+                continue
             if r == 'ok':
                 st = {'fails': 0, 'ever_ok': True, 'last_ok': today}
             elif r == 'geo':
@@ -242,10 +277,11 @@ def main():
             usable = (r == 'ok') or (st.get('ever_ok') and st['fails'] < MAX_FAILS) or \
                      (r == 'geo' and c['country'] in COUNTRY_GROUPS)
             if usable:
-                alive.append((r == 'ok', not s['not247'], s['q'], s))
+                shifted = bool(re.search(r'plus\d|_\+\d|orbita|_moscow\+', s['url'], re.I))  # версіі са зрухам часу (+1, +2...)
+                alive.append((r == 'ok', not shifted, bool(OFFICIAL_STREAMS.search(s['url'])), not s['not247'], s['q'], s))
         if alive:
-            alive.sort(key=lambda t: t[:3], reverse=True)
-            c['best'] = alive[0][3]
+            alive.sort(key=lambda t: t[:5], reverse=True)
+            c['best'] = alive[0][5]
             final.append(c)
     final.sort(key=lambda c: (GROUP_ORDER.index(c['group']),
                               PRIORITY_IDX.get(c['group'], {}).get(canon(c['name']), 999), c['name'].lower()))
