@@ -1,0 +1,53 @@
+name: Абнаўленне плэйліста
+
+on:
+  schedule:
+    - cron: '17 3 * * *'     # штодня а 04:17 па Рыме (зімой)
+  workflow_dispatch:          # кнопка «Run workflow» для ручнога запуску
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Залежнасці і крыніцы
+        run: |
+          pip install aiohttp
+          git clone --depth 1 -q https://github.com/iptv-org/iptv.git src/iptv
+          git clone --depth 1 -q https://github.com/iptv-org/database.git src/db
+          curl -fsSL https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8 -o src/free-tv.m3u
+
+      - name: Зборка
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO="${{ github.event.repository.name }}"
+          BASE="https://${OWNER}.github.io/${REPO}"
+          curl -fsSL "$BASE/state.json" -o src/state.json || echo "{}" > src/state.json
+          python build.py --iptv src/iptv/streams --db src/db/data --free-tv src/free-tv.m3u \
+                          --state src/state.json --out site --base-url "$BASE"
+          rm -f epg*.xml.gz
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
