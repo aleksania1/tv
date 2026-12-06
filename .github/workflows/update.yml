@@ -53,7 +53,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 200
         run: |
-          python epg.py prepare --channels src/channels.json --epg-repo src/epg --out src/custom.channels.xml
+          python epg_only4.py --grab-list src/channels-grab.json || cp src/channels.json src/channels-grab.json
+          python epg.py prepare --channels src/channels-grab.json --epg-repo src/epg --out src/custom.channels.xml
           cd src/epg
           npm install --no-audit --no-fund --loglevel=error
           npm run grab --- --channels=../custom.channels.xml --output=../guides/{site}.xml \
@@ -73,13 +74,21 @@ jobs:
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           curl -fsSL "https://${OWNER}.github.io/${{ github.event.repository.name }}/epg-only4.xml.gz" \
                -o src/only4-prev.xml.gz || rm -f src/only4-prev.xml.gz
-          python epg_only4.py --out src/epg-only4.xml.gz --report src/only4-report
-          ls -la src/epg-only4.xml.gz
-          cat src/only4-report.txt
+          python epg_only4.py
+          head -c 20000 site/only4-report.txt
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Паўтор публікацыі праз хвіліну, калі GitHub не прыняў
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 90
+
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
