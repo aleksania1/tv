@@ -446,7 +446,7 @@ def main():
             if r:
                 best, rb, r0, n, other = r
                 if best != 0 and rb >= 0.5 and r0 < 0.3:
-                    sure = rb >= 0.6 and other <= 0.25 and (c['cc'] or rb >= 0.8)
+                    sure = rb >= 0.6 and other <= 0.25 and bool(c['cc'])   # рускія каналы правайдар дае правільна
                     report['problems'].append({'type': 'time_shift', 'channel': c['name'], 'group': c['group'],
                         'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2), 'fixed': bool(FIX_SHIFT and sure),
                         'samples': samples(P, alt_nonprov[1])})
