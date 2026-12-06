@@ -71,6 +71,9 @@ NAME_ALIASES = {           # назва ў плэйлісце -> іншыя на
     'Viasat Epic Drama [PL]': ['Epic Drama'], 'Stopklatka TV [PL]': ['Stopklatka'],
     'TV Kujavy  [PL]': ['TV Kujawy'], 'TBN Polska [PL]': ['TBN Polska'],
     'Home TV [PL]': ['Home TV'], 'TVP HD [PL]': ['TVP HD'],
+    'Viasat Explorer [PL]': ['Viasat Explore', 'Viasat Explorer HD'], 'Viasat Nature [PL]': ['Viasat Nature HD', 'Viasat Nature PL'],
+    'National Geographic Wild HD [PL]': ['Nat Geo Wild', 'NatGeo Wild'], 'Canal+ 360 HD [PL]': ['Canal+ 360', 'CANAL+ Family'],
+    'Eleven Sports 4K [PL]': ['Eleven Sports 1'],   # 4K паказвае тыя ж трансляцыі, што Eleven 1
 }
 FIX_SHIFT = True           # папраўляць зрух часу ў праграме правайдара, калі ён надзейна вызначаны
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
@@ -519,7 +522,7 @@ def main():
                 if FIX_SHIFT: P, fixed = shift_progs(P, h), h
 
         def verified(info, trusted, base):
-            if not base: return trusted
+            if not base or base[-1][1] <= NOW: return trusted   # няма праграмы правайдара наперад
             rr = compare(base, info['progs'])
             if rr is None: return trusted
             return rr[2] >= 0.3
