@@ -38,6 +38,8 @@ ALT_SOURCES = [            # (URL, краіны па змаўчанні)
     ('https://iptvx.one/epg/epg.xml.gz', {'RU', 'BY', 'UA', 'KZ'}),
     ('http://epg.it999.ru/epg.xml.gz', {'RU', 'BY', 'UA', 'KZ'}),
     ('http://epg.it999.ru/edem.xml.gz', {'RU', 'BY', 'UA', 'KZ'}),
+    ('https://epg.team/7.3.xml', set()),                 # назвы з краінай: «PL: TVP Historia»; падрабязная праграма Okko
+    ('http://iptv-content.rv77.pw/guide.xml', set()),    # назвы з краінай: «Sky Cinema Action HD [DE]»
 ]
 SKIP_GROUPS = {'ХХХ', 'XXX'}
 GROUP_CC = {'Polska': 'PL', 'Deutsch': 'DE', 'Italy': 'IT', 'UK': 'UK', 'Netherlands': 'NL',
@@ -93,7 +95,7 @@ def is_noepg(i):
 
 def clean_name(n):
     n = TAG_RE.sub(' ', n)
-    n = re.sub(r'\((orig|50 fps_5\.1|2\.0)\)', ' ', n, flags=re.I)
+    n = re.sub(r'\((orig|50 fps_5\.1|2\.0|без гарантии|50fps)\)|\b50fps\b', ' ', n, flags=re.I)
     n = re.sub(r'^Warner Bros\.-', '', n)
     return n.strip()
 
@@ -204,9 +206,16 @@ def read_source(path, want_ids, want_keys, default_cc, keep_single=False):
         cid = el.get('id') if el.tag == 'channel' else el.get('channel')
         if el.tag == 'channel':
             names = [d.text or '' for d in el.findall('display-name')]
-            ks = {canon(n) for n in names} - {''}
+            tag_cc = set()
+            clean = []
+            for n in names:
+                m = re.match(r'^([A-Z]{2}):\s*', n) or TAG_RE.search(n)
+                if m and m.group(1) in KNOWN_CC:
+                    tag_cc |= {'UK', 'GB'} if m.group(1) in ('UK', 'GB') else {m.group(1)}
+                clean.append(clean_name(re.sub(r'^[A-Z]{2}:\s*', '', n)))
+            ks = {canon(n) for n in clean} - {''}
             if cid.lower() in want_ids or cid.lower().split('@')[0] in want_ids or ks & want_keys:
-                chans[cid] = {'names': names, 'keys': ks, 'cc': id_cc(cid) or set(default_cc)}
+                chans[cid] = {'names': names, 'keys': ks, 'cc': tag_cc or id_cc(cid) or set(default_cc)}
         elif cid in chans:
             st, sp = ptime(el.get('start')), ptime(el.get('stop'))
             if not st or not sp or sp <= st or sp < LO or st > HI: continue
@@ -543,6 +552,17 @@ def main():
             pool = [(k, i) for k, i in ranked if verified(i, True, P)]
             pool += sorted([(k, i) for k, i in foreign.items() if P and verified(i, False, P)], key=score, reverse=True)
             final, used = list(P), ([prov_label] if P else [])
+            # больш падрабязная праграма з тым жа часам (напр. Okko у epg.team) — бярэм яе за аснову
+            def detail(lst):
+                t = [len(p[2]) for p in lst if NOW <= p[0] <= NOW + timedelta(days=1)]
+                return (sum(t) / len(t), len(t)) if t else (0, 0)
+            if P and pool:
+                pd, pn = detail(P)
+                rich = max(pool, key=lambda x: detail(x[1]['progs'])[0])
+                rd, rn = detail(rich[1]['progs'])
+                if pn and rd >= 1.3 * pd and rn >= 0.8 * pn:
+                    final, used = fill(list(rich[1]['progs']), P), [rich[0][0] + ' (падрабязней)', prov_label]
+                    pool = [x for x in pool if x is not rich]
             for (label, scid), info in pool[:3]:
                 before = len(final)
                 final = fill(final, info['progs'])
