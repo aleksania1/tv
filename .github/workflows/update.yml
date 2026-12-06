@@ -73,7 +73,9 @@ jobs:
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           curl -fsSL "https://${OWNER}.github.io/${{ github.event.repository.name }}/epg-only4.xml.gz" \
                -o src/only4-prev.xml.gz || rm -f src/only4-prev.xml.gz
-          python epg_only4.py
+          python epg_only4.py --out src/epg-only4.xml.gz --report src/only4-report
+          ls -la src/epg-only4.xml.gz
+          cat src/only4-report.txt
 
       - uses: actions/upload-pages-artifact@v3
         with:
