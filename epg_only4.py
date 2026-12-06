@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""EPG для платнага плэйліста only4.
+
+Плэйліст правайдара не публікуецца: бярэцца толькі спіс каналаў (група, tvg-id, назва)
+з only4/channels.tsv або, калі зададзены сакрэт ONLY4_M3U, з самога плэйліста.
+Спасылкі на патокі і ключ нікуды не пішуцца.
+
+Што робіць:
+1. Праграма правайдара (1lot.tv) па tvg-id — аснова, бо па ёй працуе архіў.
+2. Дзе ў правайдара пуста, tvg-id="no_epg" або праграма скончылася — дабірае з іншых
+   крыніц па назве канала (наш epg.xml.gz, epgshare01, iptvx, мінулы выпуск гэтага файла).
+3. Для каналаў з tvg-id праграма пішацца пад гэтым id, для no_epg — пад дакладнай
+   назвай канала, каб OTT Navigator знайшоў яе па назве.
+4. Правярае: зрух часу і несупадзенне праграмы правайдара з іншай крыніцай,
+   зрух каналаў «+2/+4/+7», адзін tvg-id на розныя каналы, дзіркі і накладкі.
+   Вынік — only4-report.txt і only4-report.json.
+"""
+import argparse, bisect, difflib, gzip, json, os, re, sys, urllib.request
+import xml.etree.ElementTree as ET
+from collections import defaultdict, Counter
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from build import canon
+
+# ---------------------------------------------------------------- НАЛАДЫ
+PROVIDER_EPG = 'http://1lot.tv/epg/epg.xml'
+ALT_SOURCES = [            # (URL, краіны па змаўчанні)
+    ('https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz', {'IT'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz', {'PL'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz', {'DE', 'AT', 'CH'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz', {'UK'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz', {'NL'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz', {'PT'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz', {'US'}),
+    ('https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz', {'US'}),
+    ('https://iptvx.one/epg/epg_noarch.xml.gz', {'RU', 'BY', 'UA', 'KZ'}),
+]
+SKIP_GROUPS = {'ХХХ', 'XXX'}
+GROUP_CC = {'Polska': 'PL', 'Deutsch': 'DE', 'Italy': 'IT', 'UK': 'UK', 'Netherlands': 'NL',
+            'Українські': 'UA', 'Белорусские': 'BY', 'Казахские': 'KZ'}
+CC_EQUIV = {'UK': {'UK', 'GB'}, 'GB': {'UK', 'GB'}, 'DE': {'DE', 'AT', 'CH'}}
+NAME_ALIASES = {           # назва ў плэйлісце -> іншыя назвы таго ж канала
+    'One HD [DE]': ['ONE', 'ARD One'],
+    'RTL Live HD [DE]': ['RTL', 'RTL Television'],
+    'Pro 7 HD [DE]': ['ProSieben'], 'Pro 7 Fun HD [DE]': ['ProSieben Fun'],
+    'Pro 7 Maxx HD [DE]': ['ProSieben Maxx'], 'N 24 Doku HD [DE]': ['N24 Doku', 'WELT Doku'],
+    'ZDF Info HD [DE]': ['ZDFinfo'], 'ZDF Neo HD [DE]': ['ZDFneo'], 'Welt HD [DE]': ['WELT'],
+    'Kabel Eins HD [DE]': ['Kabel 1'], 'Kabel Eins Doku HD [DE]': ['Kabel 1 Doku'],
+    'Kabel Eins Classic HD [DE]': ['Kabel 1 Classics'], 'RTL Zwei HD [DE]': ['RTL II', 'RTL2'],
+    'SAT 1 Gold HD [DE]': ['Sat.1 Gold'], 'SAT 1 Emotions HD [DE]': ['Sat.1 Emotions'],
+    'SAT 1 HD [DE]': ['Sat.1'], 'Spiegel Geschichte HD [DE]': ['Spiegel Geschichte'],
+    'Curiosity by Spiegel HD [DE]': ['Curiosity Channel', 'Spiegel Wissen'],
+    'ORF 1 HD [DE]': ['ORF1', 'ORF eins'], 'ORF 2 HD [DE]': ['ORF2'],
+    'Servus TV MotorSport HD [DE]': ['ServusTV'],
+    'Bibel TV Echt Jetzt HD [DE]': ['Bibel TV'], 'Bibel TV Impuls HD [DE]': ['Bibel TV Impuls'],
+    'La 5 HD [IT]': ['La5'], '20 Mediaset HD [IT]': ['20', 'Mediaset 20', 'Twenty'],
+    'TgCom 24 HD [IT]': ['TGCom24', 'Tgcom 24'], 'Warner Bros.-Nove HD [IT]': ['Nove'],
+    'Warner Bros.-Discovery HD [IT]': ['Discovery Channel'],
+    'Warner Bros.-Food Network HD [IT]': ['Food Network'],
+    'Warner Bros.-HGTV [IT]': ['HGTV'], 'Warner Bros.-RealTime [IT]': ['Real Time'],
+    'Warner Bros.-Discovery Turbo HD [IT]': ['Motor Trend', 'Discovery Turbo'],
+    'UniNettuno University TV [IT]': ['UniNettuno'], 'RTL 102.5 Traffic HD [IT]': ['RTL 102.5 Traffic'],
+    'Radio Italia Trend TV HD [IT]': ['Radio Italia Trend'],
+    'Viasat Epic Drama [PL]': ['Epic Drama'], 'Stopklatka TV [PL]': ['Stopklatka'],
+    'TV Kujavy  [PL]': ['TV Kujawy'], 'TBN Polska [PL]': ['TBN Polska'],
+    'Home TV [PL]': ['Home TV'], 'TVP HD [PL]': ['TVP HD'],
+}
+DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
+DAYS_AHEAD = 4
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'
+# ----------------------------------------------------------------------
+
+NOW = datetime.now(timezone.utc)
+LO, HI = NOW - timedelta(days=DAYS_BACK), NOW + timedelta(days=DAYS_AHEAD)
+TAG_RE = re.compile(r'\s*\[([A-Z]{2})\]\s*')
+
+def esc(s):
+    return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+
+def is_noepg(i):
+    return not i or i.lower().startswith('no_epg')
+
+def clean_name(n):
+    n = TAG_RE.sub(' ', n)
+    n = re.sub(r'\((orig|50 fps_5\.1|2\.0)\)', ' ', n, flags=re.I)
+    n = re.sub(r'^Warner Bros\.-', '', n)
+    return n.strip()
+
+def keys_for(name):
+    ks = {canon(clean_name(name))}
+    for a in NAME_ALIASES.get(name, []):
+        ks.add(canon(a))
+    return {k for k in ks if k}
+
+def cc_ok(cand, cc):
+    if not cc: return True
+    return bool(cand & CC_EQUIV.get(cc, {cc}))
+
+def id_cc(cid):
+    m = re.search(r'[.\-_]([a-z]{2})$', (cid or '').lower().split('@')[0])
+    if m:
+        c = m.group(1).upper()
+        return {'UK', 'GB'} if c in ('UK', 'GB') else {c}
+    return set()
+
+def ptime(s):
+    s = (s or '').strip()
+    try:
+        if len(s) > 14:
+            return datetime.strptime(s[:20].replace('  ', ' '), '%Y%m%d%H%M%S %z').astimezone(timezone.utc)
+        return datetime.strptime(s[:14], '%Y%m%d%H%M%S').replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+def ftime(t):
+    return t.strftime('%Y%m%d%H%M%S +0000')
+
+# ---------------------------------------------------------------- спіс каналаў
+def load_channels(tsv):
+    url = os.environ.get('ONLY4_M3U', '').strip()
+    rows = []
+    if url:
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': UA})
+            text = urllib.request.urlopen(req, timeout=120).read().decode('utf-8', 'replace')
+            grp = ''
+            for l in text.splitlines():
+                if l.startswith('#EXTINF'):
+                    a = dict(re.findall(r'([\w-]+)="([^"]*)"', l.partition(',')[0]))
+                    rows.append([a.get('group-title', ''), a.get('tvg-id', ''), l.rpartition(',')[2].strip()])
+                elif l.startswith('#EXTGRP:') and rows and not rows[-1][0]:
+                    rows[-1][0] = l[8:].strip()
+            print(f'Спіс каналаў узяты з плэйліста правайдара: {len(rows)}')
+        except Exception as ex:
+            print('Плэйліст правайдара недаступны, бяру only4/channels.tsv:', type(ex).__name__)
+            rows = []
+    if not rows:
+        for l in open(tsv, encoding='utf-8'):
+            if l.startswith('#') or not l.strip(): continue
+            p = l.rstrip('\n').split('\t')
+            rows.append([p[0], p[1], p[2]])
+    chans = []
+    for g, i, n in rows:
+        if g in SKIP_GROUPS: continue
+        m = TAG_RE.search(n)
+        cc = m.group(1) if m else GROUP_CC.get(g)
+        chans.append({'group': g, 'tvg': i.strip(), 'name': n, 'cc': cc, 'keys': keys_for(n)})
+    return chans
+
+# ---------------------------------------------------------------- чытанне XMLTV
+def download(url, fn):
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=600) as r, open(fn, 'wb') as fh:
+        while True:
+            b = r.read(1 << 20)
+            if not b: break
+            fh.write(b)
+
+def iter_xml(path):
+    with open(path, 'rb') as probe:
+        gz = probe.read(2) == b'\x1f\x8b'
+    with (gzip.open if gz else open)(path, 'rb') as fh:
+        for _, el in ET.iterparse(fh, events=('end',)):
+            if el.tag in ('channel', 'programme'):
+                yield el
+                el.clear()
+
+def read_source(path, want_ids, want_keys, default_cc):
+    """Вяртае {id крыніцы: {'names', 'cc', 'progs': [(start, stop, title, xml)]}} толькі для патрэбных."""
+    chans, progs = {}, defaultdict(list)
+    for el in iter_xml(path):
+        cid = el.get('id') if el.tag == 'channel' else el.get('channel')
+        if el.tag == 'channel':
+            names = [d.text or '' for d in el.findall('display-name')]
+            ks = {canon(n) for n in names} - {''}
+            if cid.lower() in want_ids or ks & want_keys:
+                chans[cid] = {'names': names, 'keys': ks, 'cc': id_cc(cid) or set(default_cc)}
+        elif cid in chans:
+            st, sp = ptime(el.get('start')), ptime(el.get('stop'))
+            if not st or not sp or sp <= st or sp < LO or st > HI: continue
+            t = el.find('title')
+            title = (t.text or '').strip() if t is not None else ''
+            el.set('start', ftime(st)); el.set('stop', ftime(sp)); el.attrib.pop('channel', None)
+            progs[cid].append((st, sp, title, ET.tostring(el, encoding='unicode')))
+    out = {}
+    for cid, c in chans.items():
+        lst = progs.get(cid, [])
+        if len({p[2] for p in lst}) <= 1:      # пуста або запаўняльнік з адной назвай
+            continue
+        seen, uniq = set(), []
+        for p in sorted(lst, key=lambda p: p[0]):
+            if p[0] in seen: continue
+            seen.add(p[0])
+            uniq.append(p)
+        c['progs'] = uniq
+        out[cid] = c
+    return out
+
+# ---------------------------------------------------------------- параўнанне
+def tnorm(s):
+    s = re.sub(r'\(.*?\)|\[.*?\]|\d+\s*(сезон|серия|с\.|сер\.)|s\d+\s*e\d+|odc\.\s*\d+|ep\.?\s*\d+', ' ', s.lower())
+    return canon(s)[:40]
+
+def same_title(a, b):
+    a, b = tnorm(a), tnorm(b)
+    if not a or not b: return False
+    return a == b or (len(a) > 4 and a in b) or (len(b) > 4 and b in a) or \
+        difflib.SequenceMatcher(None, a, b).ratio() >= 0.7
+
+def match_rate(P, A, shift_h, win_lo, win_hi):
+    sh, tol = timedelta(hours=shift_h), timedelta(minutes=10)
+    starts = [a[0] for a in A]
+    test = [p for p in P if win_lo <= p[0] <= win_hi and (p[1] - p[0]) >= timedelta(minutes=10)]
+    if not test: return 0.0, 0
+    ok = 0
+    for p in test:
+        t = p[0] + sh
+        i = bisect.bisect_left(starts, t - tol)
+        while i < len(A) and A[i][0] <= t + tol:
+            if same_title(p[2], A[i][2]):
+                ok += 1; break
+            i += 1
+    return ok / len(test), len(test)
+
+def compare(P, A):
+    """Вяртае (найлепшы зрух у гадзінах, доля супадзенняў пры ім, доля пры 0, колькасць)."""
+    lo = max(P[0][0], A[0][0], NOW - timedelta(days=1))
+    hi = min(P[-1][1], A[-1][1], NOW + timedelta(days=1))
+    if hi - lo < timedelta(hours=6): return None
+    res = {s: match_rate(P, A, s, lo, hi) for s in range(-4, 5)}
+    n = res[0][1]
+    if n < 6: return None
+    best = max(res, key=lambda s: (res[s][0], -abs(s)))
+    return best, res[best][0], res[0][0], n
+
+def samples(P, A, k=3):
+    out = []
+    for p in P:
+        if p[0] < NOW: continue
+        a = next((a for a in A if a[0] <= p[0] < a[1]), None)
+        if a: out.append(f'{p[0]:%d.%m %H:%M} UTC: «{p[2][:40]}» / «{a[2][:40]}»')
+        if len(out) >= k: break
+    return out
+
+# ---------------------------------------------------------------- зборка
+def fill(base, extra):
+    """Дадае з extra перадачы, што не накладаюцца на base (больш чым на 5 хвілін)."""
+    if not base: return list(extra)
+    res = list(base)
+    iv = sorted((p[0], p[1]) for p in base)
+    st = [b[0] for b in iv]
+    maxlen = max(b1 - b0 for b0, b1 in iv)
+    tol = timedelta(minutes=5)
+    for e in extra:
+        i = bisect.bisect_left(st, e[0] - maxlen)
+        hit = False
+        while i < len(iv) and iv[i][0] < e[1] - tol:
+            if e[0] < iv[i][1] - tol: hit = True; break
+            i += 1
+        if not hit: res.append(e)
+    res.sort(key=lambda p: p[0])
+    return res
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--channels', default='only4/channels.tsv')
+    ap.add_argument('--own-epg', default='site/epg.xml.gz')
+    ap.add_argument('--prev', default='src/only4-prev.xml.gz')
+    ap.add_argument('--cache', default='src/only4-cache')
+    ap.add_argument('--out', default='site/epg-only4.xml.gz')
+    ap.add_argument('--report', default='site/only4-report')
+    ap.add_argument('--provider', default=PROVIDER_EPG)
+    ap.add_argument('--no-alt', action='store_true')
+    a = ap.parse_args()
+    os.makedirs(a.cache, exist_ok=True)
+
+    chans = load_channels(a.channels)
+    want_ids = {c['tvg'].lower() for c in chans if not is_noepg(c['tvg'])}
+    want_keys = set().union(*(c['keys'] for c in chans))
+    report = {'generated': NOW.isoformat(), 'sources': {}, 'channels': [], 'problems': []}
+
+    # --- крыніцы
+    sources = []   # (назва, {cid: info}, is_provider)
+    def add(label, path, default_cc, provider=False):
+        try:
+            d = read_source(path, want_ids if provider else set(), want_keys, default_cc)
+            sources.append((label, d, provider))
+            report['sources'][label] = len(d)
+            print(f'{label}: каналаў з праграмай {len(d)}')
+        except Exception as ex:
+            report['sources'][label] = f'памылка: {type(ex).__name__}'
+            print(f'{label}: памылка {ex}', file=sys.stderr)
+
+    fn = os.path.join(a.cache, 'provider.xml')
+    try:
+        if os.path.exists(a.provider):
+            import shutil; shutil.copy(a.provider, fn)
+        else:
+            download(a.provider, fn)
+        add('правайдар', fn, set(), provider=True)
+    except Exception as ex:
+        report['sources']['правайдар'] = f'недаступны: {type(ex).__name__}'
+        print('EPG правайдара недаступны:', ex, file=sys.stderr)
+    if os.path.exists(fn): os.remove(fn)
+    if os.path.exists(a.own_epg):
+        add('наш epg.xml.gz', a.own_epg, set())
+    for i, (url, ccs) in enumerate([] if a.no_alt else ALT_SOURCES):
+        fn = os.path.join(a.cache, f'alt{i}.xml.gz')
+        label = url.rsplit('/', 1)[1].replace('epg_ripper_', 'epgshare01 ').replace('.xml.gz', '')
+        try:
+            download(url, fn); add(label, fn, ccs)
+        except Exception as ex:
+            report['sources'][label] = f'недаступны: {type(ex).__name__}'
+            print(f'{label}: недаступны {ex}', file=sys.stderr)
+        if os.path.exists(fn): os.remove(fn)
+    prev = None
+    if os.path.exists(a.prev):
+        try:
+            prev = read_source(a.prev, set(), want_keys, set())
+            # мінулы выпуск: id каналаў — tvg-id або назва
+            report['sources']['мінулы выпуск'] = len(prev)
+        except Exception as ex:
+            print('мінулы выпуск сапсаваны:', ex, file=sys.stderr)
+    prev_by_id = {}
+    if prev:
+        for cid, c in prev.items():
+            prev_by_id[cid] = c['progs']
+
+    provider = next((d for l, d, p in sources if p), {})
+    prov_by_id = {cid.lower(): c for cid, c in provider.items()}
+    # індэкс па назвах: ключ -> [(крыніца, cid, info)]
+    by_key = defaultdict(list)
+    for label, d, is_prov in sources:
+        for cid, c in d.items():
+            for k in c['keys']:
+                by_key[k].append((label, cid, c, is_prov))
+
+    # --- адзін tvg-id на розныя каналы
+    id_names = defaultdict(set)
+    for c in chans:
+        if not is_noepg(c['tvg']): id_names[c['tvg']].add(canon(clean_name(c['name'])))
+    for i, ns in id_names.items():
+        names = [c['name'] for c in chans if c['tvg'] == i]
+        base = {re.sub(r'(plus\d|hdr|50fps51)$', '', n) for n in ns}
+        if len(base) > 1:
+            report['problems'].append({'type': 'shared_id', 'tvg_id': i, 'channels': names})
+
+    # --- па каналах
+    out_ch = {}     # id у выніковым файле -> {'names': [...], 'progs': [...]}
+    for c in chans:
+        cid_out = c['tvg'] if not is_noepg(c['tvg']) else c['name']
+        if cid_out in out_ch:
+            if c['name'] not in out_ch[cid_out]['names']:
+                out_ch[cid_out]['names'].append(c['name'])
+            continue
+        P = prov_by_id.get(c['tvg'].lower(), {}).get('progs', []) if not is_noepg(c['tvg']) else []
+        # кандыдаты па назве
+        cands = {}
+        for k in c['keys']:
+            for label, scid, info, is_prov in by_key.get(k, []):
+                if is_prov and P: continue
+                if not cc_ok(info['cc'], c['cc']):
+                    continue
+                cands[(label, scid)] = info
+        def score(item):
+            (label, scid), info = item
+            ahead = sum(1 for p in info['progs'] if NOW <= p[0] <= NOW + timedelta(days=2))
+            return (ahead, len(info['progs']))
+        ranked = sorted(cands.items(), key=score, reverse=True)
+        A_label, A = (ranked[0][0][0], ranked[0][1]['progs']) if ranked else (None, [])
+        alt_nonprov = next(((l, i['progs']) for (l, s), i in ranked if l != 'правайдар'), (None, []))
+
+        final, used = list(P), (['правайдар'] if P else [])
+        for (label, scid), info in ranked[:3]:
+            before = len(final)
+            final = fill(final, info['progs'])
+            if len(final) > before: used.append(label)
+        pv = prev_by_id.get(cid_out, [])
+        if pv:
+            before = len(final)
+            final = fill(final, [p for p in pv if p[1] <= NOW])
+            if len(final) > before: used.append('мінулы выпуск')
+        out_ch[cid_out] = {'names': [c['name']], 'progs': final}
+
+        ahead = [p for p in final if p[1] > NOW]
+        last = max((p[1] for p in final), default=None)
+        info = {'name': c['name'], 'group': c['group'], 'tvg_id': c['tvg'], 'sources': used,
+                'programmes': len(final),
+                'until': last.strftime('%Y-%m-%d %H:%M') if last else None}
+        report['channels'].append(info)
+
+        # --- праверкі
+        if P and alt_nonprov[1]:
+            r = compare(P, alt_nonprov[1])
+            if r:
+                best, rb, r0, n = r
+                if best != 0 and rb >= 0.5 and r0 < 0.3:
+                    report['problems'].append({'type': 'time_shift', 'channel': c['name'], 'group': c['group'],
+                        'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2),
+                        'samples': samples(P, alt_nonprov[1])})
+                elif rb < 0.15:
+                    report['problems'].append({'type': 'mismatch', 'channel': c['name'], 'group': c['group'],
+                        'vs': alt_nonprov[0], 'match': round(rb, 2), 'samples': samples(P, alt_nonprov[1])})
+        if not ahead:
+            report['problems'].append({'type': 'no_epg', 'channel': c['name'], 'group': c['group']})
+        else:
+            gaps, overl = 0, 0
+            nxt = sorted(p for p in final if NOW <= p[0] <= NOW + timedelta(days=1))
+            for x, y in zip(nxt, nxt[1:]):
+                if y[0] - x[1] > timedelta(hours=2): gaps += 1
+                if x[1] - y[0] > timedelta(minutes=5): overl += 1
+            if gaps or overl:
+                report['problems'].append({'type': 'gaps', 'channel': c['name'], 'group': c['group'],
+                                           'gaps': gaps, 'overlaps': overl})
+
+    # --- каналы «+2/+4/+7» супраць асноўнага
+    for c in chans:
+        m = re.match(r'(.+)-pl(\d)$', c['tvg'])
+        if not m: continue
+        base, h = m.group(1), int(m.group(2))
+        P = prov_by_id.get(c['tvg'].lower(), {}).get('progs', [])
+        B = prov_by_id.get(base.lower(), {}).get('progs', [])
+        if P and B:
+            r = compare(B, P)
+            if r and r[0] != -h and r[1] >= 0.5:
+                report['problems'].append({'type': 'timeshift_channel', 'channel': c['name'],
+                                           'expected_hours': -h, 'found_hours': r[0]})
+
+    # --- запіс
+    with gzip.open(a.out, 'wt', encoding='utf-8') as out:
+        out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="aleksania1/tv only4">\n')
+        for cid, d in out_ch.items():
+            names = list(dict.fromkeys(d['names'] + [clean_name(n) for n in d['names']]))
+            dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
+            out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
+        for cid, d in out_ch.items():
+            attr = f' channel="{esc(cid)}"'
+            for p in d['progs']:
+                out.write(p[3].replace('<programme', '<programme' + attr, 1).strip() + '\n')
+        out.write('</tv>\n')
+
+    # --- справаздача
+    by_grp = defaultdict(lambda: [0, 0, 0])
+    for ch in report['channels']:
+        g = by_grp[ch['group']]; g[0] += 1
+        if ch['until'] and ch['until'] > NOW.strftime('%Y-%m-%d %H:%M'): g[1] += 1
+        if ch['until'] and ch['until'] >= (NOW + timedelta(days=2)).strftime('%Y-%m-%d %H:%M'): g[2] += 1
+    report['by_group'] = {g: {'channels': v[0], 'with_epg': v[1], 'two_days': v[2]} for g, v in by_grp.items()}
+    json.dump(report, open(a.report + '.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+    L = [f'EPG для only4 — {NOW:%Y-%m-%d %H:%M} UTC', '',
+         'Крыніцы (колькасць каналаў з праграмай):']
+    L += [f'  {k}: {v}' for k, v in report['sources'].items()]
+    L += ['', 'Па групах: каналаў / з праграмай / з праграмай на 2+ дні']
+    L += [f'  {g}: {v["channels"]} / {v["with_epg"]} / {v["two_days"]}' for g, v in report['by_group'].items()]
+    T = {'time_shift': 'Праграма правайдара зрушаная ў часе', 'mismatch': 'Праграма правайдара не супадае з іншай крыніцай (магчыма, чужы канал або іншая мова)',
+         'shared_id': 'Адзін tvg-id на розныя каналы (плэер пакажа ім аднолькавую праграму)',
+         'timeshift_channel': 'Канал «+N»: зрух не адпавядае назве', 'no_epg': 'Праграмы няма нідзе',
+         'gaps': 'Дзіркі (больш за 2 г) або накладкі ў бліжэйшыя суткі'}
+    for t, title in T.items():
+        items = [p for p in report['problems'] if p['type'] == t]
+        if not items: continue
+        L += ['', f'{title}: {len(items)}']
+        for p in items:
+            if t == 'time_shift':
+                L.append(f'  {p["channel"]}: у правайдара на {abs(p["hours"])} г ' +
+                         ('раней' if p['hours'] > 0 else 'пазней') + f', чым у {p["vs"]} (правайдар / {p["vs"]}):')
+                L += [f'      {s}' for s in p['samples']]
+            elif t == 'mismatch':
+                L.append(f'  {p["channel"]} (супраць {p["vs"]}):')
+                L += [f'      {s}' for s in p['samples']]
+            elif t == 'shared_id':
+                L.append(f'  {p["tvg_id"]}: ' + '; '.join(p['channels']))
+            elif t == 'timeshift_channel':
+                L.append(f'  {p["channel"]}: чакаўся {p["expected_hours"]:+d} г, у EPG {p["found_hours"]:+d} г')
+            elif t == 'gaps':
+                L.append(f'  {p["channel"]}: дзірак {p["gaps"]}, накладак {p["overlaps"]}')
+            else:
+                L.append(f'  {p["group"]}: {p["channel"]}')
+    open(a.report + '.txt', 'w', encoding='utf-8').write('\n'.join(L) + '\n')
+    print('\n'.join(L[:40]))
+
+if __name__ == '__main__':
+    main()
