@@ -15,7 +15,7 @@
    зрух каналаў «+2/+4/+7», адзін tvg-id на розныя каналы, дзіркі і накладкі.
    Вынік — only4-report.txt і only4-report.json.
 """
-import argparse, bisect, difflib, gzip, json, os, re, sys, urllib.request
+import argparse, bisect, csv, difflib, glob, gzip, json, os, re, sys, urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict, Counter
 from datetime import datetime, timedelta, timezone
@@ -40,6 +40,8 @@ SKIP_GROUPS = {'ХХХ', 'XXX'}
 GROUP_CC = {'Polska': 'PL', 'Deutsch': 'DE', 'Italy': 'IT', 'UK': 'UK', 'Netherlands': 'NL',
             'Українські': 'UA', 'Белорусские': 'BY', 'Казахские': 'KZ'}
 CC_EQUIV = {'UK': {'UK', 'GB'}, 'GB': {'UK', 'GB'}, 'DE': {'DE', 'AT', 'CH'}}
+RU_LIKE = {'RU', 'BY', 'UA', 'KZ'}   # каналы без краіны — рускамоўныя версіі, чужыя краіны для іх не бяром
+NAME_CC = re.compile(r'\b(PT|CZ|SE|BG|RO|NL|US|UK|DE|IT|PL|KZ)\b|\((CZ|PT|BG|RO|RU)\)')
 NAME_ALIASES = {           # назва ў плэйлісце -> іншыя назвы таго ж канала
     'One HD [DE]': ['ONE', 'ARD One'],
     'RTL Live HD [DE]': ['RTL', 'RTL Television'],
@@ -66,6 +68,7 @@ NAME_ALIASES = {           # назва ў плэйлісце -> іншыя на
     'TV Kujavy  [PL]': ['TV Kujawy'], 'TBN Polska [PL]': ['TBN Polska'],
     'Home TV [PL]': ['Home TV'], 'TVP HD [PL]': ['TVP HD'],
 }
+FIX_SHIFT = True           # папраўляць зрух часу ў праграме правайдара, калі ён надзейна вызначаны
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
 DAYS_AHEAD = 4
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'
@@ -94,12 +97,15 @@ def keys_for(name):
     return {k for k in ks if k}
 
 def cc_ok(cand, cc):
-    if not cc: return True
+    if not cc: return not cand or cand <= RU_LIKE
     return bool(cand & CC_EQUIV.get(cc, {cc}))
+
+KNOWN_CC = {'PL', 'DE', 'AT', 'CH', 'IT', 'UK', 'GB', 'US', 'NL', 'PT', 'CZ', 'SK', 'SE', 'BG', 'RO', 'RS',
+            'KZ', 'UA', 'BY', 'RU', 'ES', 'FR', 'HK', 'MX', 'GE', 'EE', 'LV', 'LT', 'CN', 'TR', 'HU', 'BE'}
 
 def id_cc(cid):
     m = re.search(r'[.\-_]([a-z]{2})$', (cid or '').lower().split('@')[0])
-    if m:
+    if m and m.group(1).upper() in KNOWN_CC:
         c = m.group(1).upper()
         return {'UK', 'GB'} if c in ('UK', 'GB') else {c}
     return set()
@@ -145,8 +151,26 @@ def load_channels(tsv):
         if g in SKIP_GROUPS: continue
         m = TAG_RE.search(n)
         cc = m.group(1) if m else GROUP_CC.get(g)
+        if not cc and not is_noepg(i):
+            cc = next(iter(id_cc(i)), None)
+            if cc == 'GB': cc = 'UK'
+        if not cc:
+            m = NAME_CC.search(n)
+            if m: cc = m.group(1) or m.group(2)
+        if cc == 'RU': cc = None
         chans.append({'group': g, 'tvg': i.strip(), 'name': n, 'cc': cc, 'keys': keys_for(n)})
     return chans
+
+def map_iptv(chans, db):
+    """Супастаўляе каналы only4 з базай iptv-org (па назве і краіне) — для граббера."""
+    idx = {}
+    for r in csv.DictReader(open(os.path.join(db, 'channels.csv'), encoding='utf-8')):
+        if r.get('closed'): continue
+        for n in [r['name']] + [x for x in r['alt_names'].split(';') if x]:
+            idx.setdefault((canon(n), r['country']), r['id'])
+    for c in chans:
+        ccs = sorted(CC_EQUIV.get(c['cc'], {c['cc']})) if c['cc'] else ['RU', 'BY', 'UA', 'KZ']
+        c['iptv'] = next((idx[(k, cc)] for k in sorted(c['keys']) for cc in ccs if (k, cc) in idx), None)
 
 # ---------------------------------------------------------------- чытанне XMLTV
 def download(url, fn):
@@ -174,7 +198,7 @@ def read_source(path, want_ids, want_keys, default_cc):
         if el.tag == 'channel':
             names = [d.text or '' for d in el.findall('display-name')]
             ks = {canon(n) for n in names} - {''}
-            if cid.lower() in want_ids or ks & want_keys:
+            if cid.lower() in want_ids or cid.lower().split('@')[0] in want_ids or ks & want_keys:
                 chans[cid] = {'names': names, 'keys': ks, 'cc': id_cc(cid) or set(default_cc)}
         elif cid in chans:
             st, sp = ptime(el.get('start')), ptime(el.get('stop'))
@@ -243,6 +267,15 @@ def samples(P, A, k=3):
         if len(out) >= k: break
     return out
 
+def shift_progs(P, h):
+    d = timedelta(hours=h)
+    out = []
+    for st, sp, t, x in P:
+        x = re.sub(r'start="[^"]*"', f'start="{ftime(st + d)}"', x, count=1)
+        x = re.sub(r'stop="[^"]*"', f'stop="{ftime(sp + d)}"', x, count=1)
+        out.append((st + d, sp + d, t, x))
+    return out
+
 # ---------------------------------------------------------------- зборка
 def fill(base, extra):
     """Дадае з extra перадачы, што не накладаюцца на base (больш чым на 5 хвілін)."""
@@ -272,10 +305,29 @@ def main():
     ap.add_argument('--report', default='site/only4-report')
     ap.add_argument('--provider', default=PROVIDER_EPG)
     ap.add_argument('--no-alt', action='store_true')
+    ap.add_argument('--db', default='src/db/data', help='база iptv-org (для граббера)')
+    ap.add_argument('--guides', default='src/guides/*.xml', help='вынікі граббера iptv-org/epg')
+    ap.add_argument('--grab-list', help='толькі запісаць спіс каналаў для граббера (base + only4) і выйсці')
+    ap.add_argument('--base', default='src/channels.json')
     a = ap.parse_args()
     os.makedirs(a.cache, exist_ok=True)
 
     chans = load_channels(a.channels)
+    has_db = os.path.exists(os.path.join(a.db, 'channels.csv'))
+    if has_db:
+        map_iptv(chans, a.db)
+    else:
+        for c in chans: c['iptv'] = None
+    if a.grab_list:
+        base = json.load(open(a.base, encoding='utf-8')) if os.path.exists(a.base) else []
+        have = {i for c in base for i in c.get('ids', [c['id']])}
+        extra = {}
+        for c in chans:
+            if c['iptv'] and c['iptv'] not in have:
+                extra[c['iptv']] = {'id': c['iptv'], 'name': c['name'], 'country': c['cc'] or 'RU', 'group': 'only4'}
+        json.dump(base + list(extra.values()), open(a.grab_list, 'w', encoding='utf-8'), ensure_ascii=False)
+        print(f'Для граббера: свае {len(base)} + only4 {len(extra)}')
+        return
     want_ids = {c['tvg'].lower() for c in chans if not is_noepg(c['tvg'])}
     want_keys = set().union(*(c['keys'] for c in chans))
     report = {'generated': NOW.isoformat(), 'sources': {}, 'channels': [], 'problems': []}
@@ -305,6 +357,15 @@ def main():
     if os.path.exists(fn): os.remove(fn)
     if os.path.exists(a.own_epg):
         add('наш epg.xml.gz', a.own_epg, set())
+    want_iptv = {c['iptv'].lower() for c in chans if c['iptv']}
+    for g in sorted(glob.glob(a.guides)):
+        try:
+            d = read_source(g, want_iptv, want_keys, set())
+            if d:
+                sources.append(('граббер ' + os.path.basename(g)[:-4], d, False))
+                report['sources']['граббер'] = report['sources'].get('граббер', 0) + len(d)
+        except Exception as ex:
+            print('файл граббера сапсаваны:', g, ex, file=sys.stderr)
     for i, (url, ccs) in enumerate([] if a.no_alt else ALT_SOURCES):
         fn = os.path.join(a.cache, f'alt{i}.xml.gz')
         label = url.rsplit('/', 1)[1].replace('epg_ripper_', 'epgshare01 ').replace('.xml.gz', '')
@@ -331,10 +392,13 @@ def main():
     prov_by_id = {cid.lower(): c for cid, c in provider.items()}
     # індэкс па назвах: ключ -> [(крыніца, cid, info)]
     by_key = defaultdict(list)
+    by_iptv = defaultdict(list)
     for label, d, is_prov in sources:
         for cid, c in d.items():
             for k in c['keys']:
                 by_key[k].append((label, cid, c, is_prov))
+            if not is_prov:
+                by_iptv[cid.lower().split('@')[0]].append((label, cid, c, is_prov))
 
     # --- адзін tvg-id на розныя каналы
     id_names = defaultdict(set)
@@ -363,6 +427,9 @@ def main():
                 if not cc_ok(info['cc'], c['cc']):
                     continue
                 cands[(label, scid)] = info
+        if c['iptv']:
+            for label, scid, info, is_prov in by_iptv.get(c['iptv'].lower(), []):
+                cands[(label, scid)] = info
         def score(item):
             (label, scid), info = item
             ahead = sum(1 for p in info['progs'] if NOW <= p[0] <= NOW + timedelta(days=2))
@@ -371,7 +438,25 @@ def main():
         A_label, A = (ranked[0][0][0], ranked[0][1]['progs']) if ranked else (None, [])
         alt_nonprov = next(((l, i['progs']) for (l, s), i in ranked if l != 'правайдар'), (None, []))
 
-        final, used = list(P), (['правайдар'] if P else [])
+        # --- праверка праграмы правайдара супраць іншай крыніцы
+        day = [p[2] for p in P if NOW - timedelta(days=1) <= p[0] <= NOW + timedelta(days=1)]
+        looped = len(day) >= 6 and len(set(map(tnorm, day))) / len(day) < 0.6   # фільмы ідуць па крузе
+        fixed = 0
+        if P and alt_nonprov[1] and not looped:
+            r = compare(P, alt_nonprov[1])
+            if r:
+                best, rb, r0, n = r
+                if best != 0 and rb >= 0.5 and r0 < 0.3:
+                    report['problems'].append({'type': 'time_shift', 'channel': c['name'], 'group': c['group'],
+                        'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2),
+                        'samples': samples(P, alt_nonprov[1])})
+                    if FIX_SHIFT and rb >= 0.6:
+                        P, fixed = shift_progs(P, best), best
+                elif rb < 0.15:
+                    report['problems'].append({'type': 'mismatch', 'channel': c['name'], 'group': c['group'],
+                        'vs': alt_nonprov[0], 'match': round(rb, 2), 'samples': samples(P, alt_nonprov[1])})
+
+        final, used = list(P), ([f'правайдар (час папраўлены на {fixed:+d} г)' if fixed else 'правайдар'] if P else [])
         for (label, scid), info in ranked[:3]:
             before = len(final)
             final = fill(final, info['progs'])
@@ -390,18 +475,6 @@ def main():
                 'until': last.strftime('%Y-%m-%d %H:%M') if last else None}
         report['channels'].append(info)
 
-        # --- праверкі
-        if P and alt_nonprov[1]:
-            r = compare(P, alt_nonprov[1])
-            if r:
-                best, rb, r0, n = r
-                if best != 0 and rb >= 0.5 and r0 < 0.3:
-                    report['problems'].append({'type': 'time_shift', 'channel': c['name'], 'group': c['group'],
-                        'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2),
-                        'samples': samples(P, alt_nonprov[1])})
-                elif rb < 0.15:
-                    report['problems'].append({'type': 'mismatch', 'channel': c['name'], 'group': c['group'],
-                        'vs': alt_nonprov[0], 'match': round(rb, 2), 'samples': samples(P, alt_nonprov[1])})
         if not ahead:
             report['problems'].append({'type': 'no_epg', 'channel': c['name'], 'group': c['group']})
         else:
@@ -454,7 +527,7 @@ def main():
     L += [f'  {k}: {v}' for k, v in report['sources'].items()]
     L += ['', 'Па групах: каналаў / з праграмай / з праграмай на 2+ дні']
     L += [f'  {g}: {v["channels"]} / {v["with_epg"]} / {v["two_days"]}' for g, v in report['by_group'].items()]
-    T = {'time_shift': 'Праграма правайдара зрушаная ў часе', 'mismatch': 'Праграма правайдара не супадае з іншай крыніцай (магчыма, чужы канал або іншая мова)',
+    T = {'time_shift': 'Праграма правайдара зрушаная ў часе (пры супадзенні 60%+ час папраўлены ў гэтым EPG)', 'mismatch': 'Праграма правайдара не супадае з іншай крыніцай (магчыма, чужы канал або іншая мова)',
          'shared_id': 'Адзін tvg-id на розныя каналы (плэер пакажа ім аднолькавую праграму)',
          'timeshift_channel': 'Канал «+N»: зрух не адпавядае назве', 'no_epg': 'Праграмы няма нідзе',
          'gaps': 'Дзіркі (больш за 2 г) або накладкі ў бліжэйшыя суткі'}
