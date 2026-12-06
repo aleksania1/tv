@@ -256,7 +256,8 @@ def compare(P, A):
     n = res[0][1]
     if n < 6: return None
     best = max(res, key=lambda s: (res[s][0], -abs(s)))
-    return best, res[best][0], res[0][0], n
+    other = max((v[0] for s, v in res.items() if s != best), default=0)
+    return best, res[best][0], res[0][0], n, other
 
 def samples(P, A, k=3):
     out = []
@@ -420,13 +421,11 @@ def main():
             continue
         P = prov_by_id.get(c['tvg'].lower(), {}).get('progs', []) if not is_noepg(c['tvg']) else []
         # кандыдаты па назве
-        cands = {}
+        cands, foreign = {}, {}
         for k in c['keys']:
             for label, scid, info, is_prov in by_key.get(k, []):
                 if is_prov and P: continue
-                if not cc_ok(info['cc'], c['cc']):
-                    continue
-                cands[(label, scid)] = info
+                (cands if cc_ok(info['cc'], c['cc']) else foreign)[(label, scid)] = info
         if c['iptv']:
             for label, scid, info, is_prov in by_iptv.get(c['iptv'].lower(), []):
                 cands[(label, scid)] = info
@@ -445,19 +444,30 @@ def main():
         if P and alt_nonprov[1] and not looped:
             r = compare(P, alt_nonprov[1])
             if r:
-                best, rb, r0, n = r
+                best, rb, r0, n, other = r
                 if best != 0 and rb >= 0.5 and r0 < 0.3:
+                    sure = rb >= 0.6 and other <= 0.25 and (c['cc'] or rb >= 0.8)
                     report['problems'].append({'type': 'time_shift', 'channel': c['name'], 'group': c['group'],
-                        'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2),
+                        'hours': best, 'vs': alt_nonprov[0], 'match': round(rb, 2), 'fixed': bool(FIX_SHIFT and sure),
                         'samples': samples(P, alt_nonprov[1])})
-                    if FIX_SHIFT and rb >= 0.6:
+                    if FIX_SHIFT and sure:
                         P, fixed = shift_progs(P, best), best
                 elif rb < 0.15:
                     report['problems'].append({'type': 'mismatch', 'channel': c['name'], 'group': c['group'],
                         'vs': alt_nonprov[0], 'match': round(rb, 2), 'samples': samples(P, alt_nonprov[1])})
 
+        # --- якім крыніцам можна давяраць для дапаўнення: калі ёсць праграма правайдара,
+        # іншая крыніца павінна з ёй супадаць; чужая краіна — толькі пасля такой праверкі
+        def verified(info, trusted):
+            if not P: return trusted
+            rr = compare(P, info['progs'])
+            if rr is None: return trusted
+            return rr[2] >= 0.3
+        pool = [(k, i) for k, i in ranked if verified(i, True)]
+        pool += sorted([(k, i) for k, i in foreign.items() if P and verified(i, False)], key=score, reverse=True)
+
         final, used = list(P), ([f'правайдар (час папраўлены на {fixed:+d} г)' if fixed else 'правайдар'] if P else [])
-        for (label, scid), info in ranked[:3]:
+        for (label, scid), info in pool[:3]:
             before = len(final)
             final = fill(final, info['progs'])
             if len(final) > before: used.append(label)
@@ -527,7 +537,7 @@ def main():
     L += [f'  {k}: {v}' for k, v in report['sources'].items()]
     L += ['', 'Па групах: каналаў / з праграмай / з праграмай на 2+ дні']
     L += [f'  {g}: {v["channels"]} / {v["with_epg"]} / {v["two_days"]}' for g, v in report['by_group'].items()]
-    T = {'time_shift': 'Праграма правайдара зрушаная ў часе (пры супадзенні 60%+ час папраўлены ў гэтым EPG)', 'mismatch': 'Праграма правайдара не супадае з іншай крыніцай (магчыма, чужы канал або іншая мова)',
+    T = {'time_shift': 'Праграма правайдара зрушаная ў часе', 'mismatch': 'Праграма правайдара не супадае з іншай крыніцай (магчыма, чужы канал, іншая версія канала або іншая мова; іншую крыніцу тады не бяру)',
          'shared_id': 'Адзін tvg-id на розныя каналы (плэер пакажа ім аднолькавую праграму)',
          'timeshift_channel': 'Канал «+N»: зрух не адпавядае назве', 'no_epg': 'Праграмы няма нідзе',
          'gaps': 'Дзіркі (больш за 2 г) або накладкі ў бліжэйшыя суткі'}
@@ -538,7 +548,8 @@ def main():
         for p in items:
             if t == 'time_shift':
                 L.append(f'  {p["channel"]}: у правайдара на {abs(p["hours"])} г ' +
-                         ('раней' if p['hours'] > 0 else 'пазней') + f', чым у {p["vs"]} (правайдар / {p["vs"]}):')
+                         ('раней' if p['hours'] > 0 else 'пазней') + f', чым у {p["vs"]}' +
+                         (' — ПАПРАЎЛЕНА' if p.get('fixed') else ' — не папраўляю, няпэўна') + ' (правайдар / іншая):')
                 L += [f'      {s}' for s in p['samples']]
             elif t == 'mismatch':
                 L.append(f'  {p["channel"]} (супраць {p["vs"]}):')
