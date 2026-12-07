@@ -77,9 +77,16 @@ NAME_ALIASES = {           # назва ў плэйлісце -> іншыя на
     'National Geographic Wild HD [PL]': ['Nat Geo Wild', 'NatGeo Wild'], 'Canal+ 360 HD [PL]': ['Canal+ 360', 'CANAL+ Family'],
     'RTL 102.5 Traffic HD [IT]': ['RTL 102.5', 'RTL 102.5 TV', 'RTL 102.5 HD'],
     'Eleven Sports 4K [PL]': ['Eleven Sports 1'],   # 4K паказвае тыя ж трансляцыі, што Eleven 1
+    'Sky Sports News HD': ['Sky Sport News', 'Sky Sport News HD'], 'Sky Sports Mix HD': ['Sky Sports Mix'],
     'ТелеКафе': ['Телекафе'],
 }
 FIX_SHIFT = True           # папраўляць зрух часу ў праграме правайдара, калі ён надзейна вызначаны
+CC_OVERRIDES = {          # краіна канала, калі tvg-id правайдара падманвае (Sky у групе «Спорт»)
+    'Sky Sports Mix HD': 'UK', 'Sky Sports Main Event HD': 'UK', 'Sky Sports Racing HD': 'UK',
+    'Sky Sports Football': 'UK', 'Sky Sports News HD': 'DE', 'Sky Sport Top Event HD': 'DE',
+    'Sky Sport F1 HD': 'DE', 'Sky Sport Tennis HD': 'DE', 'Sky Sport Bundesliga HD': 'DE',
+}
+NO_EPG_TITLE = 'Праграмы няма'   # каб Навігатар не браў праграму чужога канала з падобнай назвай
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
 DAYS_AHEAD = 4
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'
@@ -169,6 +176,7 @@ def load_channels(tsv):
             m = NAME_CC.search(n)
             if m: cc = m.group(1) or m.group(2)
         if cc == 'RU': cc = None
+        cc = CC_OVERRIDES.get(n, cc)
         chans.append({'group': g, 'tvg': i.strip(), 'name': n, 'cc': cc, 'keys': keys_for(n)})
     return chans
 
@@ -476,6 +484,18 @@ def main():
         t = [p[2] for p in P[:300] if p[2]]
         return sum(1 for x in t if re.search('[а-яА-ЯёЁ]', x)) / len(t) if t else 0
 
+    # каму з каналаў з агульным id належыць праграма правайдара: калі яна руская — рускай версіі,
+    # інакш таму, чыя назва супадае з назвай у EPG правайдара
+    split_owner = {}
+    for i in split_ids:
+        pinfo = prov_by_id.get(i, {})
+        pk = pinfo.get('keys', set())
+        lst = by_tvg[i]
+        if cyr_share(pinfo.get('progs', [])) > 0.5:
+            lst = [c for c in lst if not c['cc'] or c['cc'] in CYR_CC] or lst
+        own = [c for c in lst if c['keys'] & pk] or [c for c in lst if not c['cc']] or lst[:1]
+        split_owner[i] = set().union(*(c['keys'] for c in own))
+
     # --- па каналах
     out_ch = {}     # id у выніковым файле -> {'names': [...], 'progs': [...]}
     for c in chans:
@@ -487,6 +507,8 @@ def main():
             continue
         abroad = bool(c['cc']) and c['cc'] not in RU_LIKE       # замежны канал (польскі, нямецкі...)
         P = prov_by_id.get(c['tvg'].lower(), {}).get('progs', []) if not is_noepg(c['tvg']) else []
+        if split and P and not (c['keys'] & split_owner.get(c['tvg'].lower(), set())):
+            P = []        # агульны id: праграма правайдара — толькі таму каналу, чыя назва ў правайдара
         if P and abroad and c['cc'] not in CYR_CC and cyr_share(P) > 0.5:
             report['problems'].append({'type': 'wrong_lang', 'channel': c['name'], 'group': c['group'],
                                        'samples': [p[2][:50] for p in P if p[0] >= NOW][:2]})
@@ -495,7 +517,7 @@ def main():
         cands, foreign = {}, {}
         for k in c['keys']:
             for label, scid, info, is_prov in by_key.get(k, []):
-                if is_prov and (P or split): continue
+                if is_prov and P: continue
                 (cands if cc_ok(info['cc'], c['cc']) else foreign)[(label, scid)] = info
         if c['iptv']:
             for label, scid, info, is_prov in by_iptv.get(c['iptv'].lower(), []):
@@ -631,8 +653,15 @@ def main():
                                        [clean_name(n) for n in d['names']]))   # Навігатар шукае назву без «[IT]»
             dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
             out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
+        day0 = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
         for cid, d in out_ch.items():
             attr = f' channel="{esc(cid)}"'
+            if not any(p[1] > NOW for p in d['progs']):
+                st = max([day0] + [p[1] for p in d['progs']])
+                while st < HI:
+                    out.write(f'<programme{attr} start="{ftime(st)}" stop="{ftime(st + timedelta(hours=2))}">'
+                              f'<title>{NO_EPG_TITLE}</title></programme>\n')
+                    st += timedelta(hours=2)
             for p in d['progs']:
                 out.write(p[3].replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
