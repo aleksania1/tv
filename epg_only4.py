@@ -75,6 +75,7 @@ NAME_ALIASES = {           # назва ў плэйлісце -> іншыя на
     'Home TV [PL]': ['Home TV'], 'TVP HD [PL]': ['TVP HD'],
     'Viasat Explorer [PL]': ['Viasat Explore', 'Viasat Explorer HD'], 'Viasat Nature [PL]': ['Viasat Nature HD', 'Viasat Nature PL', 'Polsat Viasat Nature'],
     'National Geographic Wild HD [PL]': ['Nat Geo Wild', 'NatGeo Wild'], 'Canal+ 360 HD [PL]': ['Canal+ 360', 'CANAL+ Family'],
+    'RTL 102.5 Traffic HD [IT]': ['RTL 102.5', 'RTL 102.5 TV', 'RTL 102.5 HD'],
     'Eleven Sports 4K [PL]': ['Eleven Sports 1'],   # 4K паказвае тыя ж трансляцыі, што Eleven 1
     'ТелеКафе': ['Телекафе'],
 }
@@ -111,7 +112,7 @@ def cc_ok(cand, cc):
     return bool(cand & CC_EQUIV.get(cc, {cc}))
 
 KNOWN_CC = {'PL', 'DE', 'AT', 'CH', 'IT', 'UK', 'GB', 'US', 'NL', 'PT', 'CZ', 'SK', 'SE', 'BG', 'RO', 'RS',
-            'KZ', 'UA', 'BY', 'RU', 'ES', 'FR', 'HK', 'MX', 'GE', 'EE', 'LV', 'LT', 'CN', 'TR', 'HU', 'BE'}
+            'KZ', 'UA', 'BY', 'RU', 'ES', 'FR', 'HK', 'MX', 'EE', 'LV', 'LT', 'CN', 'TR', 'HU', 'BE'}
 
 def id_cc(cid):
     m = re.search(r'[.\-_]([a-z]{2})$', (cid or '').lower().split('@')[0])
@@ -171,6 +172,10 @@ def load_channels(tsv):
         chans.append({'group': g, 'tvg': i.strip(), 'name': n, 'cc': cc, 'keys': keys_for(n)})
     return chans
 
+IPTV_OVERRIDES = {        # назва ў плэйлісце -> id iptv-org для граббера
+    'RTL 102.5 Traffic HD [IT]': 'RTL1025TV.it',
+}
+
 def map_iptv(chans, db):
     """Супастаўляе каналы only4 з базай iptv-org (па назве і краіне) — для граббера."""
     idx = {}
@@ -180,7 +185,8 @@ def map_iptv(chans, db):
             idx.setdefault((canon(n), r['country']), r['id'])
     for c in chans:
         ccs = sorted(CC_EQUIV.get(c['cc'], {c['cc']})) if c['cc'] else ['RU', 'BY', 'UA', 'KZ']
-        c['iptv'] = next((idx[(k, cc)] for k in sorted(c['keys']) for cc in ccs if (k, cc) in idx), None)
+        c['iptv'] = IPTV_OVERRIDES.get(c['name']) or \
+            next((idx[(k, cc)] for k in sorted(c['keys']) for cc in ccs if (k, cc) in idx), None)
 
 # ---------------------------------------------------------------- чытанне XMLTV
 def download(url, fn):
@@ -499,9 +505,11 @@ def main():
         def score(item):
             (label, scid), info = item
             ahead = sum(1 for p in info['progs'] if NOW <= p[0] <= NOW + timedelta(days=2))
-            return (ahead, len(info['progs']))
+            # для замежных каналаў крыніцы той краіны лепшыя за наш зводны EPG і рускія агрэгатары
+            weak = abroad and (label.startswith('наш epg') or 'iptvx' in label)
+            return (0 if weak else 1, min(ahead, 20), ahead, len(info['progs']))
         ranked = sorted(cands.items(), key=score, reverse=True)
-        natives = [(k, i) for k, i in ranked if k[0] != 'правайдар' and score((k, i))[0] >= 3]
+        natives = [(k, i) for k, i in ranked if k[0] != 'правайдар' and score((k, i))[2] >= 3]
         alt_nonprov = (natives[0][0][0], natives[0][1]['progs']) if natives else (None, [])
 
         # --- праверка праграмы правайдара супраць іншай крыніцы
