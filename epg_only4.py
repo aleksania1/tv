@@ -627,7 +627,8 @@ def main():
     with gzip.open(a.out, 'wt', encoding='utf-8') as out:
         out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="aleksania1/tv only4">\n')
         for cid, d in out_ch.items():
-            names = list(dict.fromkeys(d['names'] + [clean_name(n) for n in d['names']]))
+            names = list(dict.fromkeys(d['names'] + [TAG_RE.sub(' ', n).strip() for n in d['names']] +
+                                       [clean_name(n) for n in d['names']]))   # Навігатар шукае назву без «[IT]»
             dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
             out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
         for cid, d in out_ch.items():
