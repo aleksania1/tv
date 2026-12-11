@@ -86,7 +86,11 @@ CC_OVERRIDES = {          # краіна канала, калі tvg-id прав�
     'Sky Sports Football': 'UK', 'Sky Sports News HD': 'DE', 'Sky Sport Top Event HD': 'DE',
     'Sky Sport F1 HD': 'DE', 'Sky Sport Tennis HD': 'DE', 'Sky Sport Bundesliga HD': 'DE',
 }
-NO_EPG_TITLE = 'Праграмы няма'   # каб Навігатар не браў праграму чужога канала з падобнай назвай
+NO_EPG_TITLE = 'Праграмы няма'
+LIVE_MARK = '⋗ '                  # такі знак перад назвай Навігатар паказвае як «прамы эфір»
+LIVE_RE = re.compile(r'<live\s*/>|прям(ой|ая|ом|ую)\s+(эфир|трансляци)|в\s+прямом\s+эфире|na\s+żywo|'
+                     r'in\s+diretta|\bdiretta\b|live-übertragung|\bLIVE\b|\bLive:|\(live\)|\[live\]', re.I)
+LIVE_CASE_RE = re.compile(r'\bLIVE\b')   # «LIVE» — толькі вялікімі, каб не блытаць з «Live with...»   # каб Навігатар не браў праграму чужога канала з падобнай назвай
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
 DAYS_AHEAD = 4
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'
@@ -298,6 +302,15 @@ def samples(P, A, k=3):
         if a: out.append(f'{p[0]:%d.%m %H:%M} UTC: «{p[2][:40]}» / «{a[2][:40]}»')
         if len(out) >= k: break
     return out
+
+def mark_live(xml, title):
+    """Ці перадача ў прамым эфіры (паводле пазнакі <live/> ці слоў у назве/апісанні)."""
+    if title.startswith(('⋗', '>')): return False      # ужо пазначана
+    for m in LIVE_RE.finditer(xml):
+        t = m.group(0)
+        if t.lower() == 'live' and not LIVE_CASE_RE.fullmatch(t): continue
+        return True
+    return False
 
 def shift_progs(P, h):
     d = timedelta(hours=h)
@@ -663,7 +676,10 @@ def main():
                               f'<title>{NO_EPG_TITLE}</title></programme>\n')
                     st += timedelta(hours=2)
             for p in d['progs']:
-                out.write(p[3].replace('<programme', '<programme' + attr, 1).strip() + '\n')
+                x = p[3]
+                if mark_live(x, p[2]):
+                    x = re.sub(r'(<title[^>]*>)\s*', r'\1' + LIVE_MARK, x, count=1)
+                out.write(x.replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
 
     # --- справаздача
