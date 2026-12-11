@@ -324,9 +324,10 @@ def samples(P, A, k=3):
     return out
 
 def mark_live(xml, title):
-    """Ці перадача ў прамым эфіры (паводле пазнакі <live/> ці слоў у назве/апісанні)."""
+    """Ці перадача ў прамым эфіры (паводле пазнакі <live/> ці слоў у назве/падназве; апісанне не глядзім)."""
     if title.startswith(('⋗', '>')): return False      # ужо пазначана
-    for m in LIVE_RE.finditer(xml):
+    part = ' '.join(re.findall(r'<live\s*/>|<title[^>]*>[^<]*</title>|<sub-title[^>]*>[^<]*</sub-title>', xml))
+    for m in LIVE_RE.finditer(part):
         t = m.group(0)
         if t.lower() == 'live' and not LIVE_CASE_RE.fullmatch(t): continue
         return True
