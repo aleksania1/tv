@@ -333,6 +333,61 @@ def mark_live(xml, title):
         return True
     return False
 
+TELEMAN = 'https://www.teleman.pl'
+TELEMAN_ALIAS = {'eurosport1': 'eurosport', 'elevensports4': 'eleven4', 'elevensports': 'elevensports1',
+                 'polsatsport1': 'polsatsport', 'canalplussport1': 'canalplussport'}
+
+def teleman_live(chans, days=2):
+    """Польскія каналы: часы прамых эфіраў з teleman.pl (пазнака attr-live).
+    chans: {cid: назва}. Вяртае {cid: [пачатак UTC, ...]}."""
+    import time
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo('Europe/Warsaw')
+    def get(url):
+        req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'pl'})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.read().decode('utf-8', 'replace')
+    try:
+        html = get(TELEMAN + '/program-tv/stacje')
+    except Exception as ex:
+        print('teleman.pl недаступны:', ex, file=sys.stderr); return {}
+    slugs = {}
+    for sl in set(re.findall(r'href="/program-tv/stacje/([A-Za-z0-9-]+)"', html)):
+        slugs.setdefault(canon(sl.replace('Plus', '+').replace('-', ' ')), sl)
+    res, errors = {}, 0
+    today = NOW.astimezone(tz).date()
+    for cid, name in chans.items():
+        k = canon(clean_name(name))
+        sl = slugs.get(k) or slugs.get(TELEMAN_ALIAS.get(k, ''))
+        if not sl: continue
+        for dd in range(days):
+            day = today + timedelta(days=dd)
+            try:
+                page = get(f'{TELEMAN}/program-tv/stacje/{sl}?date={day:%Y-%m-%d}')
+                errors = 0
+            except Exception as ex:
+                errors += 1
+                print(f'teleman {sl} {day}: {ex}', file=sys.stderr)
+                if errors >= 5: return res
+                continue
+            m = re.search(r'<ul class="stationItems">(.*?)</ul>', page, re.S)
+            if not m: continue
+            cur, prev_h = day, -1
+            for li in m.group(1).split('<li')[1:]:
+                t = re.search(r'<em>(\d{1,2}):(\d{2})</em>', li)
+                if not t: continue
+                h, mi = int(t.group(1)), int(t.group(2))
+                if h < prev_h: cur = cur + timedelta(days=1)
+                prev_h = h
+                if 'attr-live' in li:
+                    st = datetime(cur.year, cur.month, cur.day, h, mi, tzinfo=tz).astimezone(timezone.utc)
+                    res.setdefault(cid, []).append(st)
+            time.sleep(0.3)
+    return res
+
+def near_any(t, lst, minutes=10):
+    return any(abs((t - x).total_seconds()) <= minutes * 60 for x in lst)
+
 def shift_progs(P, h):
     d = timedelta(hours=h)
     out = []
@@ -639,7 +694,7 @@ def main():
             before = len(final)
             final = fill(final, [p for p in pv if p[1] <= NOW])
             if len(final) > before: used.append('мінулы выпуск')
-        out_ch[cid_out] = {'names': [c['name']], 'progs': final}
+        out_ch[cid_out] = {'names': [c['name']], 'progs': final, 'cc': c['cc']}
 
         ahead = [p for p in final if p[1] > NOW]
         last = max((p[1] for p in final), default=None)
@@ -688,6 +743,8 @@ def main():
             dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
             out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
         day0 = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
+        tl = {} if a.no_alt else teleman_live({cid: d['names'][0] for cid, d in out_ch.items() if d.get('cc') == 'PL'})
+        report['sources']['teleman.pl (прамыя эфіры)'] = sum(len(v) for v in tl.values())
         for cid, d in out_ch.items():
             attr = f' channel="{esc(cid)}"'
             if not any(p[1] > NOW for p in d['progs']):
@@ -698,7 +755,7 @@ def main():
                     st += timedelta(hours=2)
             for p in d['progs']:
                 x = p[3]
-                if mark_live(x, p[2]):
+                if mark_live(x, p[2]) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
                     x = re.sub(r'(<title[^>]*>)\s*', r'\1' + LIVE_MARK, x, count=1)
                 out.write(x.replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
