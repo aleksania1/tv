@@ -204,6 +204,10 @@ def load_channels(tsv):
         chans.append({'group': g, 'tvg': i.strip(), 'name': n, 'cc': cc, 'keys': keys_for(n)})
     return chans
 
+STREAM_SWAPS = [          # правайдар пераблытаў патокі: праграмы гэтых каналаў мяняюцца месцамі
+    ('Polsat Sport 2 [PL]', 'Polsat Sport 3 [PL]'),
+]
+
 IPTV_OVERRIDES = {        # назва ў плэйлісце -> id iptv-org для граббера
     'RTL 102.5 Traffic HD [IT]': 'RTL1025TV.it',
 }
@@ -734,6 +738,15 @@ def main():
                 report['problems'].append({'type': 'timeshift_channel', 'channel': c['name'],
                                            'expected_hours': -h, 'found_hours': r[0]})
 
+    # --- патокі, пераблытаныя ў правайдара: мяняем праграмы месцамі
+    for na, nb in STREAM_SWAPS:
+        ka = next((k for k, d in out_ch.items() if na in d['names']), None)
+        kb = next((k for k, d in out_ch.items() if nb in d['names']), None)
+        if ka and kb and ka != kb:
+            out_ch[ka]['progs'], out_ch[kb]['progs'] = out_ch[kb]['progs'], out_ch[ka]['progs']
+            out_ch[ka]['src'], out_ch[kb]['src'] = nb, na
+            print(f'праграмы памяняны месцамі: {na} <-> {nb}')
+
     # --- запіс
     with gzip.open(a.out, 'wt', encoding='utf-8') as out:
         out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="aleksania1/tv only4">\n')
@@ -743,7 +756,7 @@ def main():
             dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
             out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
         day0 = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
-        tl = {} if a.no_alt else teleman_live({cid: d['names'][0] for cid, d in out_ch.items() if d.get('cc') == 'PL'})
+        tl = {} if a.no_alt else teleman_live({cid: d.get('src', d['names'][0]) for cid, d in out_ch.items() if d.get('cc') == 'PL'})
         report['sources']['teleman.pl (прамыя эфіры)'] = sum(len(v) for v in tl.values())
         for cid, d in out_ch.items():
             attr = f' channel="{esc(cid)}"'
