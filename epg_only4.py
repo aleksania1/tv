@@ -205,7 +205,7 @@ def load_channels(tsv):
     return chans
 
 STREAM_SWAPS = [          # правайдар пераблытаў патокі: праграмы гэтых каналаў мяняюцца месцамі
-    ('Polsat Sport 2 [PL]', 'Polsat Sport 3 [PL]'),
+    # ('Polsat Sport 2 [PL]', 'Polsat Sport 3 [PL]'),   # прыклад; 13.12 аказалася, што каналы не пераблытаныя
 ]
 
 IPTV_OVERRIDES = {        # назва ў плэйлісце -> id iptv-org для граббера
