@@ -337,6 +337,7 @@ def mark_live(xml, title):
         return True
     return False
 
+MY_SOURCES = ('epg.team', 'rv77')     # крыніцы, якія даў карыстальнік — у першую чаргу
 TELEMAN = 'https://www.teleman.pl'
 TELEMAN_ALIAS = {'eurosport1': 'eurosport', 'elevensports4': 'eleven4', 'elevensports': 'elevensports1',
                  'polsatsport1': 'polsatsport', 'canalplussport1': 'canalplussport'}
@@ -675,9 +676,15 @@ def main():
                 before = len(final); final = fill(final, P)
                 if len(final) > before: used.append(prov_label)
         else:
-            pool = [(k, i) for k, i in ranked if verified(i, True, P)]
+            # крыніцы, якія даў карыстальнік (epg.team, rv77), бяром заўсёды, без праверкі супраць правайдара
+            mine = [(k, i) for k, i in ranked if any(m in k[0] for m in MY_SOURCES) and score((k, i))[2] >= 1]
+            pool = mine + [(k, i) for k, i in ranked if (k, i) not in mine and verified(i, True, P)]
             pool += sorted([(k, i) for k, i in foreign.items() if P and verified(i, False, P)], key=score, reverse=True)
             final, used = list(P), ([prov_label] if P else [])
+            if mine and (not P or P[-1][1] < NOW + timedelta(hours=24)):
+                # у правайдара праграмы наперад мала — аснова з крыніцы карыстальніка
+                final, used = fill(list(mine[0][1]['progs']), P), [mine[0][0][0]] + ([prov_label] if P else [])
+                pool = [x for x in pool if x is not mine[0]]
             # больш падрабязная праграма з тым жа часам (напр. Okko у epg.team) — бярэм яе за аснову
             def detail(lst):
                 t = [len(p[2]) for p in lst if NOW <= p[0] <= NOW + timedelta(days=1)]
