@@ -71,6 +71,8 @@ NAME_CC = re.compile(r'\b(PT|CZ|SE|BG|RO|NL|US|UK|DE|IT|PL|KZ)\b|\((CZ|PT|BG|RO|
 NAME_ALIASES = {           # назва ў плэйлісце -> іншыя назвы таго ж канала
     'One HD [DE]': ['ONE', 'ARD One'],
     'Russian Extreme Ultra': ['Russian Extreme UHD'],
+    'Clarity4K КосмоМир': ['Clarity4K Космомир 2'],
+    'Мастер Шеф Битва Сезонів': ['Olsib МастерШеф. Битва сезонів UA FHD'],
     'RTL Live HD [DE]': ['RTL', 'RTL Television'],
     'Pro 7 HD [DE]': ['ProSieben'], 'Pro 7 Fun HD [DE]': ['ProSieben Fun'],
     'Pro 7 Maxx HD [DE]': ['ProSieben Maxx'], 'N 24 Doku HD [DE]': ['N24 Doku', 'WELT Doku'],
