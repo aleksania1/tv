@@ -135,7 +135,13 @@ def clean_name(n):
     n = re.sub(r'^Warner Bros\.-', '', n)
     return n.strip()
 
+NAME_ONLY = {              # назва ў плэйлісце -> праграму браць ТОЛЬКІ пад гэтымі назвамі
+    'ТНТ International HD [KZ]': ['ТНТ (+2)'],   # казахстанскі эфір ідзе па сетцы ТНТ +2 (з казахскімі блокамі)
+}
+
 def keys_for(name):
+    if name in NAME_ONLY:
+        return {canon(clean_name(a)) for a in NAME_ONLY[name]}
     ks = {canon(clean_name(name))}
     for a in NAME_ALIASES.get(name, []):
         ks.add(canon(a))
