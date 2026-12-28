@@ -667,7 +667,8 @@ def main():
                 if FIX_SHIFT: P, fixed = shift_progs(P, h), h
 
         def verified(info, trusted, base):
-            if not base or base[-1][1] <= NOW: return trusted   # няма праграмы правайдара наперад
+            if not base: return trusted
+            if trusted and base[-1][1] <= NOW: return True   # няма праграмы правайдара наперад
             rr = compare(base, info['progs'])
             if rr is None: return trusted
             return rr[2] >= 0.3
