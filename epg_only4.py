@@ -111,8 +111,8 @@ CC_OVERRIDES = {          # краіна канала, калі tvg-id прав�
 }
 NO_EPG_TITLE = 'Праграмы няма'
 LIVE_MARK = '⋗ '                  # такі знак перад назвай Навігатар паказвае як «прамы эфір»
-LIVE_RE = re.compile(r'<live\s*/>|прям(ой|ая|ом|ую)\s+(эфир|трансляци)|в\s+прямом\s+эфире|na\s+żywo|'
-                     r'in\s+diretta|\bdiretta\b|live-übertragung|\bLIVE\b|\bLive:|\(live\)|\[live\]', re.I)
+LIVE_RE = re.compile(r'<live\s*/>|<title[^>]*>\s*live\b|\blive:|прям(ой|ая|ом|ую)\s+(эфир|трансляци)|в\s+прямом\s+эфире|наживо|na\s+żywo|en\s+vivo|ao\s+vivo|en\s+direct\b|'
+                     r'in\s+diretta|\bdiretta\b|live-übertragung|\bLIVE\b|\(live\)|\[live\]', re.I)
 LIVE_CASE_RE = re.compile(r'\bLIVE\b')   # «LIVE» — толькі вялікімі, каб не блытаць з «Live with...»   # каб Навігатар не браў праграму чужога канала з падобнай назвай
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
 DAYS_AHEAD = 4
