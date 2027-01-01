@@ -336,13 +336,18 @@ def samples(P, A, k=3):
         if len(out) >= k: break
     return out
 
-def mark_live(xml, title):
+SPORT_RE = re.compile(r'sport|спорт|espn|\bfs[12]\b|racing|dazn|eleven|arena|setanta|матч|окко|nfl|nba|nhl|tennis|golf|fight', re.I)
+LIVE_START_RE = re.compile(r'<title[^>]*>\s*live\b|\blive:', re.I)   # «Live …» на пачатку — толькі на спартыўных каналах
+CONCERT_RE = re.compile(r'\blive\s+(at|in|from|aus|a|da|dal)\b', re.I)  # «Live at Wembley» — запіс канцэрта
+
+def mark_live(xml, title, sport=True):
     """Ці перадача ў прамым эфіры (паводле пазнакі <live/> ці слоў у назве/падназве; апісанне не глядзім)."""
     if title.startswith(('⋗', '>')): return False      # ужо пазначана
     part = ' '.join(re.findall(r'<live\s*/>|<title[^>]*>[^<]*</title>|<sub-title[^>]*>[^<]*</sub-title>', xml))
     for m in LIVE_RE.finditer(part):
         t = m.group(0)
         if t.lower() == 'live' and not LIVE_CASE_RE.fullmatch(t): continue
+        if LIVE_START_RE.fullmatch(t) and (not sport or CONCERT_RE.search(part)): continue
         return True
     return False
 
@@ -715,7 +720,8 @@ def main():
             before = len(final)
             final = fill(final, [p for p in pv if p[1] <= NOW])
             if len(final) > before: used.append('мінулы выпуск')
-        out_ch[cid_out] = {'names': [c['name']], 'progs': final, 'cc': c['cc']}
+        out_ch[cid_out] = {'names': [c['name']], 'progs': final, 'cc': c['cc'],
+                           'sport': bool(SPORT_RE.search(c['group'] + ' ' + c['name']))}
 
         ahead = [p for p in final if p[1] > NOW]
         last = max((p[1] for p in final), default=None)
@@ -785,7 +791,7 @@ def main():
                     st += timedelta(hours=2)
             for p in d['progs']:
                 x = p[3]
-                if mark_live(x, p[2]) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
+                if mark_live(x, p[2], d.get('sport', True)) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
                     x = re.sub(r'(<title[^>]*>)\s*', r'\1' + LIVE_MARK, x, count=1)
                 out.write(x.replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
