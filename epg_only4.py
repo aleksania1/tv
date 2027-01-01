@@ -111,9 +111,6 @@ CC_OVERRIDES = {          # краіна канала, калі tvg-id прав�
 }
 NO_EPG_TITLE = 'Праграмы няма'
 LIVE_MARK = '⋗ '                  # такі знак перад назвай Навігатар паказвае як «прамы эфір»
-LIVE_RE = re.compile(r'<live\s*/>|<title[^>]*>\s*live\b|\blive:|прям(ой|ая|ом|ую)\s+(эфир|трансляци)|в\s+прямом\s+эфире|наживо|na\s+żywo|en\s+vivo|ao\s+vivo|en\s+direct\b|'
-                     r'in\s+diretta|\bdiretta\b|live-übertragung|\bLIVE\b|\(live\)|\[live\]', re.I)
-LIVE_CASE_RE = re.compile(r'\bLIVE\b')   # «LIVE» — толькі вялікімі, каб не блытаць з «Live with...»   # каб Навігатар не браў праграму чужога канала з падобнай назвай
 DAYS_BACK = 5              # колькі дзён мінулага трымаць (для архіва)
 DAYS_AHEAD = 4
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36'
@@ -336,20 +333,29 @@ def samples(P, A, k=3):
         if len(out) >= k: break
     return out
 
-SPORT_RE = re.compile(r'sport|спорт|espn|\bfs[12]\b|racing|dazn|eleven|arena|setanta|матч|окко|nfl|nba|nhl|tennis|golf|fight', re.I)
-LIVE_START_RE = re.compile(r'<title[^>]*>\s*live\b|\blive:', re.I)   # «Live …» на пачатку — толькі на спартыўных каналах
-CONCERT_RE = re.compile(r'\blive\s+(at|in|from|aus|a|da|dal)\b', re.I)  # «Live at Wembley» — запіс канцэрта
+SPORT_RE = re.compile(r'sport|спорт|espn|\bfs[12]\b|racing|dazn|eleven|arena|setanta|матч|окко|nfl|nba|nhl|tennis|golf|fight|eurosport', re.I)
+NEWS_RE = re.compile(r'news|новост|новин|информ|інформ|\bcnn\b|tvn ?24|tg ?24|euronews|heute|aperto', re.I)   # на навінах «… Live» — прамы эфір
+MUSIC_RE = re.compile(r'concert|stingray|mezzo|music|музык|музик|концерт|konzert|concerto', re.I)  # канцэрты амаль заўсёды ў запісе
+CONCERT_RE = re.compile(r'\blive\s+(at|in|from|aus|a|da|dal|@)\b|концерт|concerto|konzert|\bconcert\b', re.I)
+FILM_RE = re.compile(r'\b[хтдм]/[фсc]\b|\(\d{4}\)|\d+\s*-?я?\s*сери[яі]|сери[яі]\s*\d|\d+\s*эп\b|episod|\bS\d+\s*Ep\s*\d|\bEp\.?\s*\d', re.I)
+LIVE_STRONG_RE = re.compile(r'прям(ой|ая|ий|а)\s+(эфир|ефір|трансляци|трансляці)|в\s+прямом\s+эфире|наживо|na\s+żywo|en\s+vivo|ao\s+vivo|'
+                            r'en\s+direct\b|in\s+diretta|\bdiretta\b|live-übertragung|\(live\)|\[live\]|\blive:|\bLIVE\b', re.I)
+LIVE_WORD_RE = re.compile(r'\blive\b', re.I)
 
-def mark_live(xml, title, sport=True):
-    """Ці перадача ў прамым эфіры (паводле пазнакі <live/> ці слоў у назве/падназве; апісанне не глядзім)."""
+def mark_live(xml, title, chan=''):
+    """Ці перадача ў прамым эфіры. chan — група і назва канала.
+    <live/> — заўсёды. Словы ў назве/падназве («Прямой эфир», «na żywo», «Live:», «LIVE») — на ўсіх каналах,
+    акрамя фільмаў, серыялаў і канцэртаў. «Live» у любым месцы назвы — на спартыўных і навінавых каналах
+    ці калі сама перадача спартыўная ці навінавая («ZDFsportstudio live», «ZDFheute live»); на астатніх гэта часта частка назвы («Live FashionTV», «Saturday Night Live»)."""
     if title.startswith(('⋗', '>')): return False      # ужо пазначана
-    part = ' '.join(re.findall(r'<live\s*/>|<title[^>]*>[^<]*</title>|<sub-title[^>]*>[^<]*</sub-title>', xml))
-    for m in LIVE_RE.finditer(part):
+    if re.search(r'<live\s*/>', xml): return True
+    text = ' '.join(re.findall(r'<(?:sub-)?title[^>]*>([^<]*)<', xml))
+    if FILM_RE.search(text) or CONCERT_RE.search(text) or MUSIC_RE.search(chan): return False
+    for m in LIVE_STRONG_RE.finditer(text):
         t = m.group(0)
-        if t.lower() == 'live' and not LIVE_CASE_RE.fullmatch(t): continue
-        if LIVE_START_RE.fullmatch(t) and (not sport or CONCERT_RE.search(part)): continue
+        if t.lower() == 'live' and t != 'LIVE': continue      # «Live» — правяраецца ніжэй
         return True
-    return False
+    return bool(LIVE_WORD_RE.search(text) and any(r.search(chan + ' ' + text) for r in (SPORT_RE, NEWS_RE)))
 
 MY_SOURCES = ('epg.team', 'rv77')     # крыніцы, якія даў карыстальнік — у першую чаргу
 TELEMAN = 'https://www.teleman.pl'
@@ -721,7 +727,7 @@ def main():
             final = fill(final, [p for p in pv if p[1] <= NOW])
             if len(final) > before: used.append('мінулы выпуск')
         out_ch[cid_out] = {'names': [c['name']], 'progs': final, 'cc': c['cc'],
-                           'sport': bool(SPORT_RE.search(c['group'] + ' ' + c['name']))}
+                           'chan': c['group'] + ' ' + c['name']}
 
         ahead = [p for p in final if p[1] > NOW]
         last = max((p[1] for p in final), default=None)
@@ -791,7 +797,7 @@ def main():
                     st += timedelta(hours=2)
             for p in d['progs']:
                 x = p[3]
-                if mark_live(x, p[2], d.get('sport', True)) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
+                if mark_live(x, p[2], d.get('chan', '')) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
                     x = re.sub(r'(<title[^>]*>)\s*', r'\1' + LIVE_MARK, x, count=1)
                 out.write(x.replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
