@@ -355,7 +355,7 @@ def mark_live(xml, title, chan=''):
         t = m.group(0)
         if t.lower() == 'live' and t != 'LIVE': continue      # «Live» — правяраецца ніжэй
         return True
-    return bool(LIVE_WORD_RE.search(text) and any(r.search(chan + ' ' + text) for r in (SPORT_RE, NEWS_RE)))
+    return bool(LIVE_WORD_RE.search(text) and (SPORT_RE.search(chan) or NEWS_RE.search(chan + ' ' + text) or re.search(r'sport|спорт', text, re.I)))   # у назве перадачы SPORT_RE задужы: «Foo Fighters»
 
 MY_SOURCES = ('epg.team', 'rv77')     # крыніцы, якія даў карыстальнік — у першую чаргу
 TELEMAN = 'https://www.teleman.pl'
