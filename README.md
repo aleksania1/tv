@@ -3,7 +3,6 @@
 Абнаўляецца штодня праз GitHub Actions з [iptv-org/iptv](https://github.com/iptv-org/iptv) і [Free-TV/IPTV](https://github.com/Free-TV/IPTV).
 
 - Плэйліст: https://aleksania1.github.io/tv/playlist.m3u
-- EPG: https://aleksania1.github.io/tv/epg.xml.gz
 - Статыстыка: https://aleksania1.github.io/tv/stats.json
 
 Групы: Российские · Спорт · Познавательные · Кино · Сериалы · Музыка · Белорусские · Украинские · Польские · Немецкие · Итальянские · Эротика 18+
