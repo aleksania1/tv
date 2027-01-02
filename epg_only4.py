@@ -685,7 +685,16 @@ def main():
             return rr[2] >= 0.3
         prov_label = f'правайдар (час папраўлены на {fixed:+d} г)' if fixed else 'правайдар'
 
+        def detail(lst):
+            t = [len(p[2]) for p in lst if NOW <= p[0] <= NOW + timedelta(days=1)]
+            return (sum(t) / len(t), len(t)) if t else (0, 0)
         if abroad and natives:
+            # з крыніц, што пакрываюць амаль столькі ж наперад, бяром тую, дзе назвы падрабязнейшыя
+            # (sky.com «Motorsport: FIA GT World Cup» супраць epgshare01 «Motorsport»)
+            full = [x for x in natives[:4] if score(x)[1] >= 0.8 * score(natives[0])[1]]
+            rich = max(full, key=lambda x: detail(x[1]['progs'])[0])
+            if detail(rich[1]['progs'])[0] >= 1.3 * detail(natives[0][1]['progs'])[0]:
+                natives = [rich] + [x for x in natives if x is not rich]
             # замежны канал: аснова — праграма з крыніц той краіны; правайдар толькі дапаўняе, калі яго час правільны
             base = natives[0][1]['progs']
             final, used = list(base), [natives[0][0][0]]
@@ -707,9 +716,6 @@ def main():
                 final, used = fill(list(mine[0][1]['progs']), P), [mine[0][0][0]] + ([prov_label] if P else [])
                 pool = [x for x in pool if x is not mine[0]]
             # больш падрабязная праграма з тым жа часам (напр. Okko у epg.team) — бярэм яе за аснову
-            def detail(lst):
-                t = [len(p[2]) for p in lst if NOW <= p[0] <= NOW + timedelta(days=1)]
-                return (sum(t) / len(t), len(t)) if t else (0, 0)
             if P and pool:
                 pd, pn = detail(P)
                 rich = max(pool, key=lambda x: detail(x[1]['progs'])[0])
