@@ -54,7 +54,7 @@ jobs:
 
       - name: EPG — збор праграмы з сайтаў (iptv-org/epg)
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 55   # граббер праходзіць ~3350 каналаў за ~45 хв; 25 хв абрывалі яго на паўдарозе
         run: |
           python epg_only4.py --grab-list src/channels-grab.json || cp src/channels.json src/channels-grab.json
           python epg.py prepare --channels src/channels-grab.json --epg-repo src/epg --out src/custom.channels.xml
