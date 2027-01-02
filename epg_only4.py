@@ -100,12 +100,12 @@ NAME_ALIASES = {           # назва ў плэйлісце -> іншыя на
     'National Geographic Wild HD [PL]': ['Nat Geo Wild', 'NatGeo Wild'], 'Canal+ 360 HD [PL]': ['Canal+ 360', 'CANAL+ Family'],
     'RTL 102.5 Traffic HD [IT]': ['RTL 102.5', 'RTL 102.5 TV', 'RTL 102.5 HD'],
     'Eleven Sports 4K [PL]': ['Eleven Sports 1'],   # 4K паказвае тыя ж трансляцыі, што Eleven 1
-    'Sky Sports News HD': ['Sky Sport News', 'Sky Sport News HD'], 'Sky Sports Mix HD': ['Sky Sports Mix'],
+    'Sky Sports News HD': ['Sky Sport News', 'Sky Sport News HD'], 'Sky Sports Mix HD': ['Sky Sport Mix'],   # эфір нямецкі (праверана 02.01.2027)
     'ТелеКафе': ['Телекафе'],
 }
 FIX_SHIFT = True           # папраўляць зрух часу ў праграме правайдара, калі ён надзейна вызначаны
 CC_OVERRIDES = {          # краіна канала, калі tvg-id правайдара падманвае (Sky у групе «Спорт»)
-    'Sky Sports Mix HD': 'UK', 'Sky Sports Main Event HD': 'UK', 'Sky Sports Racing HD': 'UK',
+    'Sky Sports Mix HD': 'DE', 'Sky Sports Main Event HD': 'UK', 'Sky Sports Racing HD': 'UK',
     'Sky Sports Football': 'UK', 'Sky Sports News HD': 'DE', 'Sky Sport Top Event HD': 'DE',
     'Sky Sport F1 HD': 'DE', 'Sky Sport Tennis HD': 'DE', 'Sky Sport Bundesliga HD': 'DE',
 }
@@ -786,9 +786,11 @@ def main():
     # --- запіс
     with gzip.open(a.out, 'wt', encoding='utf-8') as out:
         out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="aleksania1/tv only4">\n')
+        real = {n for d in out_ch.values() for n in d['names']}
         for cid, d in out_ch.items():
             names = list(dict.fromkeys(d['names'] + [TAG_RE.sub(' ', n).strip() for n in d['names']] +
                                        [clean_name(n) for n in d['names']]))   # Навігатар шукае назву без «[IT]»
+            names = [n for n in names if n in d['names'] or n not in real]   # «Sky Sports Mix HD» (DE) і «Sky Sports Mix HD [UK]» — розныя каналы
             dn = ''.join(f'<display-name>{esc(n)}</display-name>' for n in names)
             out.write(f'<channel id="{esc(cid)}">{dn}</channel>\n')
         day0 = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
