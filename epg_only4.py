@@ -216,6 +216,7 @@ STREAM_SWAPS = [          # правайдар пераблытаў патокі
 
 IPTV_OVERRIDES = {        # назва ў плэйлісце -> id iptv-org для граббера
     'RTL 102.5 Traffic HD [IT]': 'RTL1025TV.it',
+    'Sky Sports Mix HD': 'SkySportMix.de',   # правайдар назваў «Sports» (як брытанскі), а эфір нямецкі
 }
 
 def map_iptv(chans, db):
