@@ -358,6 +358,20 @@ def mark_live(xml, title, chan=''):
         return True
     return bool(LIVE_WORD_RE.search(text) and (SPORT_RE.search(chan) or NEWS_RE.search(chan + ' ' + text) or re.search(r'sport|спорт', text, re.I)))   # у назве перадачы SPORT_RE задужы: «Foo Fighters»
 
+# від спорту ў назве на рускай, польскай, нямецкай — каб параўнаць адну перадачу на розных версіях Eurosport
+SPORTS = [re.compile(x, re.I) for x in (
+    r'горнолыжн|narciarstwo alpejskie|ski alpin', r'биатлон|biathlon|biatlon',
+    r'прыжки на лыжах|skoki narciarskie|skispringen', r'лыжные гонки|biegi narciarskie|langlauf',
+    r'двоеборь|kombinacja norweska|nordische kombination', r'снукер|snooker', r'теннис|tenis\b|tennis',
+    r'вело|kolarstwo|radsport|radcross|cyclo-?cross', r'фигурн|łyżwiarstwo figurowe|eiskunstlauf',
+    r'конькобеж|łyżwiarstwo szybkie|eisschnelllauf', r'шорт-?трек|short-?track', r'кёрлинг|керлинг|curling',
+    r'сноуборд|snowboard', r'фристайл|freestyle|narciarstwo dowolne', r'бобсле|bobslej|\bbob', r'санный|saneczkarstwo|rodeln',
+    r'футбол|piłka nożna|fußball', r'л[её]гкая атлетика|lekkoatletyka|leichtathletik', r'автоспорт|авто- и мото|мото|ралли|motor|rajd|rallye?\b',
+)]
+
+def sport_of(title):
+    return next((i for i, rx in enumerate(SPORTS) if rx.search(title)), None)
+
 MY_SOURCES = ('epg.team', 'rv77')     # крыніцы, якія даў карыстальнік — у першую чаргу
 TELEMAN = 'https://www.teleman.pl'
 TELEMAN_ALIAS = {'eurosport1': 'eurosport', 'elevensports4': 'eleven4', 'elevensports': 'elevensports1',
@@ -796,6 +810,16 @@ def main():
         day0 = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
         tl = {} if a.no_alt else teleman_live({cid: d.get('src', d['names'][0]) for cid, d in out_ch.items() if d.get('cc') == 'PL'})
         report['sources']['teleman.pl (прамыя эфіры)'] = sum(len(v) for v in tl.values())
+        def is_live(cid, d, p):
+            return mark_live(p[3], p[2], d.get('chan', '')) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid]))
+        # нямецкі Eurosport не піша «Live» — бяром знак з іншых версій, калі супадаюць пачатак і від спорту
+        euro = {cid: d for cid, d in out_ch.items() if 'eurosport' in canon(d['names'][0])}
+        euro_live = defaultdict(list)
+        for cid, d in euro.items():
+            if d.get('cc') == 'DE': continue
+            for p in d['progs']:
+                if sport_of(p[2]) is not None and (p[2].startswith('⋗') or is_live(cid, d, p)):
+                    euro_live[sport_of(p[2])].append(p[0])
         for cid, d in out_ch.items():
             attr = f' channel="{esc(cid)}"'
             if not any(p[1] > NOW for p in d['progs']):
@@ -806,7 +830,8 @@ def main():
                     st += timedelta(hours=2)
             for p in d['progs']:
                 x = p[3]
-                if mark_live(x, p[2], d.get('chan', '')) or (cid in tl and not p[2].startswith(('⋗', '>')) and near_any(p[0], tl[cid])):
+                if is_live(cid, d, p) or (cid in euro and d.get('cc') == 'DE' and not p[2].startswith('⋗')
+                                          and near_any(p[0], euro_live.get(sport_of(p[2]), []))):
                     x = re.sub(r'(<title[^>]*>)\s*', r'\1' + LIVE_MARK, x, count=1)
                 out.write(x.replace('<programme', '<programme' + attr, 1).strip() + '\n')
         out.write('</tv>\n')
